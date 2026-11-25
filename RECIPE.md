@@ -6,6 +6,9 @@ AI-guided pull request review for Herdr. Instead of a wall of files, you get the
 and goes through `gh`; a `gitlab.*` host, any `/-/merge_requests/` link, or a remote the config's `host` names is
 GitLab and goes through `glab` (`mrs.py`, which also posts a review as discussions and a summary note). Unknown hosts are neither. Setup treats `gh` or `glab` as one group, so it
 blocks only when neither is usable.
+**The AI harness.** The AI runs on Claude Code, or on any command from `harness.command`, with `{model}` and `{prompt}`
+filled in and the answer read as the JSON object it prints; `harness.modelList` names the models the pickers offer,
+each optionally with a price. Setup treats `claude` or the harness as one group too.
 
 On the right of the window, a panel shows the diff of the focused space's
 branch against its PR base (or any PR you pick) with comments on lines that go to the agent who wrote the code.
