@@ -88,3 +88,10 @@ assert mrs.is_bot({"username": "renovate-bot"}) and not mrs.is_bot({"username": 
 # --paginate prints one array per page, one after the other: both pages are read.
 assert mrs.pages('[{"a": 1}]\n[{"a": 2}]') == [{"a": 1}, {"a": 2}]
 print("threads ok")
+
+# A space's branches: only the open merge requests of those source branches.
+mrs.subprocess.run = fake(json.dumps([{**MR, "iid": 1, "source_branch": "feat/a"}, {**MR, "iid": 2, "source_branch": "feat/b"}, {**MR, "iid": 3, "source_branch": "main"}]))
+got = mrs.branches("g/p", ["feat/a", "feat/b", ""])
+assert [p["number"] for p in got] == [1, 2], got
+assert calls[-1][:4] == ["glab", "mr", "list", "--repo"], calls[-1]
+print("branches ok")
