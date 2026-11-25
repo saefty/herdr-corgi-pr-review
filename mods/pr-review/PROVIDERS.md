@@ -100,7 +100,7 @@ All keys optional.
   "ledger": "~/.local/share/llm-usage",
   "sessionTitles": "~/path/to/titles.json",
   "host": "gitlab",
-  "harness": { "command": ["opencode", "run"] }
+  "harness": { "command": ["opencode", "run"], "timeout": 1800 }
 }
 ```
 
@@ -117,6 +117,8 @@ All keys optional.
 - `host`: `"github"` or `"gitlab"`, for a remote whose name says nothing (a self-hosted GitLab). Known names
   (`github.com`, `gitlab.com`, `gitlab.*`) keep their host.
 - `sessionTitles`: a JSON file `{<Claude session id>: {title}}` with better titles for the "Mine" list.
+- `harness.timeout`: seconds a harness run may take (default: the caller's own limit, 15 minutes for the analysis
+  and 25 for a reviewer). A configured harness has no cost cap, so a slow CLI can be given more time.
 - `harness`: your own review CLI, as the program and its fixed arguments. Setup lists it as `harness`, finds it by
   its first argument, and counts it as the AI program, so `claude` need not be installed when it is set. The calls
   that run it are not wired yet.
