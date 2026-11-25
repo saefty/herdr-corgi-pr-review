@@ -2603,7 +2603,7 @@ export const ReviewMode = {
     const done = (cx, how) => { this.updateThreads(cx, (d) => TH.addThreads(d, key, [c], how)); this.fsel = null; this.closeComposer(cx); };
     if (this.routeNow() === "github") {
       setShared("review.hintPostNow", true);
-      return hostOf(this.prSel?.url) === "gitlab" ? this.postSingleMr(c, cx, done) : this.postSingleGh(c, cx, done);
+      return hostOfLink(this.prSel?.url) === "gitlab" ? this.postSingleMr(c, cx, done) : this.postSingleGh(c, cx, done);
     }
     const { label } = this.sendAgent();
     this.previewSend(cx, { what: "Comment", own: c.text, prompt: buildReview({ pr: this.pr, base: this.base, comments: [c], lang: this.lang(), replies: this.repliesFile(), contract: TH.repliesContract }),
@@ -2693,7 +2693,7 @@ export const ReviewMode = {
   // ---- where reviews go: GitHub (any PR there) or the PR's agent session (a PR made in a session; branch diffs)
 
   routes() {
-    const direct = Boolean(this.prSel?.url && hostOf(this.prSel.url)); // GitHub or GitLab: the host takes the review
+    const direct = Boolean(this.prSel?.url && hostOfLink(this.prSel.url)); // GitHub or GitLab: the host takes the review
     return [...(direct ? ["github"] : []), ...(this.prSel?.session || !direct ? ["agent"] : [])];
   },
   routeNow() {
@@ -2743,7 +2743,7 @@ export const ReviewMode = {
   // Config "dryRun": true writes the payload to pr-data/review-dry-run.json instead of posting.
   postGh(comments, event, summary, cx, done) {
     const pr = this.prSel;
-    if (hostOf(pr?.url) === "gitlab") return this.postMr(comments, event, summary, cx, done);
+    if (hostOfLink(pr?.url) === "gitlab") return this.postMr(comments, event, summary, cx, done);
     const m = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(pr?.url ?? "");
     if (!m || this.sending) return;
     this.sending = true; this.note = null; this.posted = null;
