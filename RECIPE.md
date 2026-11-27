@@ -15,7 +15,8 @@ On the right of the window, a panel shows the diff of the focused space's
 branch against its PR base (or any PR you pick) with comments on lines that go to the agent who wrote the code.
 "Review" switches to a full-window layout: the AI's walkthrough of the PR in layers on the left, every diff line
 on the right with suggestions, reviewer findings and comments inline, and pages for the overview, the security
-blast radius, the architecture impact and fix verification.
+blast radius, the architecture impact and fix verification. In the UI, a GitLab merge request is called MR where
+GitHub's is called PR.
 
 ![The review layout's overview of a demo PR](preview.png)
 

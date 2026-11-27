@@ -14,7 +14,7 @@ import { v_flex, h_flex, Scrollbar, TextView, v_virtual_list, VirtualListScrollH
 import { exec, hc, run, focused, pickFolder, theme, settings, readTextFile, writeTextFile, shared, setShared, appHome, nextCommand, watchFolder, openOverlay, closeOverlay, props, home, placement } from "herdr";
 import { spaces, agents, terminals, watch } from "./live.js";
 import { shownName } from "./names.js";
-import { hostOfLink, parseLink } from "./host.js"; // never straight from Herdr (live.js says why)
+import { hostOfLink, parseLink, hostWord } from "./host.js"; // never straight from Herdr (live.js says why)
 import { parseReports, findingStatus, mergeFindings, findingCounts, countLine, runsOf, runIsStale, fixPrompt, hash, touchReview, expireReviews, resumeFields, itemKeys, expandTabs, tokenAt } from "./pr.js";
 import * as C from "./context.js";
 import { hasTool, copyText, openUrl, loadSetup, readConfig, harnessSet } from "./setup-view.js";
@@ -1598,7 +1598,7 @@ export const ReviewMode = {
       if (plan.kind === "new" && plan.where) {
         // Asked from the review, which shows no terminals: the tab starts in the background (focus: false), so the
         // space and tab shown before the review are still the ones shown after it. Its name says where to find it.
-        const name = tabName(origin?.repo ?? this.root, origin?.number ? `ask PR #${origin.number}` : "ask");
+        const name = tabName(origin?.repo ?? this.root, origin?.number ? `ask ${hostWord(origin.url)} #${origin.number}` : "ask");
         run("tab.new", { space: this.spaceFor(this.ctxId(), origin?.cwd, this.root), folder: plan.where, name, focus: false,
           argv: TH.tabArgs({ env: this.ctxEnv(this.ctxId()), model: model(), ask: true, trusted: this.trustedPr() }), task: text });
         this.note = `Started the agent tab "${name}" in the background with your question. The finding stays as it is.`;
@@ -1607,7 +1607,7 @@ export const ReviewMode = {
       await copyText(text);
       if (!agent) {
         // Resumed to paste the finding there: this tab takes the focus, so leaving the review lands on it.
-        if (plan.kind === "resume") run("tab.new", { space: this.spaceFor(this.ctxId(), origin.cwd), folder: origin.cwd, name: tabName(origin.repo, `PR #${origin.number}`),
+        if (plan.kind === "resume") run("tab.new", { space: this.spaceFor(this.ctxId(), origin.cwd), folder: origin.cwd, name: tabName(origin.repo, `${hostWord(origin.url)} #${origin.number}`),
           argv: [...this.ctxEnv(origin.sessionContext ?? this.ctxId()), "claude", "--resume", origin.session] });
         this.note = plan.kind === "resume" ? "Resumed the PR's session in a new tab; the finding is on the clipboard (⌘V)" : "No checkout to start an agent in: the finding is on the clipboard";
         return cx.notify();
@@ -2208,7 +2208,7 @@ export const ReviewMode = {
           const v = hostOfLink(url) === "gitlab"
             ? await exec("python3", [`${appHome()}/mods/pr-review/mrs.py`, "view", url], { timeout: 60000 })
             : await exec("gh", ["pr", "view", url, "--json", "headRefOid"], { timeout: 30000 });
-          if (v.code !== 0) throw new Error("PR head unknown");
+          if (v.code !== 0) throw new Error(`${hostWord(url)} head unknown`);
           this.head = JSON.parse(v.stdout).headRefOid;
         }
         const head = this.head, w = this.worktree;
@@ -3321,7 +3321,7 @@ export const ReviewMode = {
           : div().id(`rv-bar-stack-${p.number}`).tooltip(`Open #${p.number}${p.title ? ` ${p.title}` : ""} in its own review`).text_color(t.accent).cursor_pointer().hover((s) => s.underline())
             .on_mouse_down("left", stop).on_click(() => run(`pr-review.stack:${p.url}`)).child(`#${p.number}`)]))))
       .when(Boolean(pr), (e) => e.child(div().id("rv-bar-repo").tooltip("Repository and PR number").flex_none().text_size(TYPE.small).text_color(t.muted).child(`${shownName(shared("names.hidden") === true, "repo", pr.repo ?? "")}#${pr.number ?? ""}`)) // Hide names (names.js)
-        .child(badge(t, `PR ${pr.state ?? "?"}`, t[{ open: "ansi2", draft: "dim", merged: "ansi5", closed: "ansi1" }[pr.state]] ?? t.dim).id("rv-bar-state").tooltip("The PR's state on GitHub"))
+        .child(badge(t, `${hostWord(pr.url)} ${pr.state ?? "?"}`, t[{ open: "ansi2", draft: "dim", merged: "ansi5", closed: "ansi1" }[pr.state]] ?? t.dim).id("rv-bar-state").tooltip(hostOfLink(pr.url) === "gitlab" ? "The merge request's state on GitLab" : "The PR's state on GitHub"))
         .when(C.tagged(ctxDoc()), (e) => e.child(badge(t, C.labelOf(ctxDoc(), prCtx(pr)), C.colorOf(ctxDoc(), prCtx(pr), t)).id("rv-bar-ctx").tooltip("The context this PR belongs to"))))
       .when(selected > 0, (e) => e.child(div().id("rv-bar-fixsel").tooltip("Fix everything selected, comments and findings, with one agent; a preview first. A sub-agent works on its own branch and never pushes").flex_none().px(14).h(32).flex().items_center().rounded(7).bg(t.accent).text_color(t.accent_foreground)
         .text_size(TYPE.body).font_semibold().cursor_pointer().on_mouse_down("left", stop).on_click(() => run("pr-review.fix")).child(`✦ Fix selected (${selected})`)))
