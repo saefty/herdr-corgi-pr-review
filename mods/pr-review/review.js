@@ -26,7 +26,7 @@ import { mdParts, mdJoin, mdHead, mdLines, codeStats } from "./markdown.js"; // 
 import { highlightJob, highlightStep, highlightLines, langOf, firstLineOf, colors, renderLine, refAt } from "./syntax.js";
 import { lookup, warm, contents, where, setTrusted } from "./defs.js";
 import { recommendModel, tierSteps } from "./pr.js";
-import { diffRows, hunksOf, selection, uiLine, lineKey, rangeOf, MODELS, tierOf, codeModel, priceOf, reviewRequest, mapReview, suspectComment, stepKey, fileRows, fileTree, atLine, splitPatch, withSecurity, securityStart } from "./pr.js";
+import { diffRows, hunksOf, selection, uiLine, lineKey, rangeOf, MODELS, tierOf, codeModel, priceOf, reviewRequest, mapReview, suspectComment, stepKey, fileRows, fileTree, atLine, splitPatch, withSecurity, securityStart, fileKey, keepViewed } from "./pr.js";
 import { ghTarget, lowValue, markReviewed, sinceBase, verifyCandidates, applyVerification, blastArch, preMergeChecks, mergeBlockers, triageOf } from "./pr.js";
 import { diffLines, inDiff, ghReview, lineThreads, suggestionBlock, buildReview, layoutPlan, specElements, diagramsState, codeOf, isStale } from "./pr.js";
 import { wheelStep, foldOnOpen, allocate, recenter, hsVisible, pastTop } from "./views.js";
@@ -728,7 +728,10 @@ export const ReviewMode = {
     const p = await this.resumeOf(url);
     this.resumeIn = null; // a later load (a new head) reads what was saved since
     if (this.patch !== patch) return;
-    this.prog = { visited: new Set(p.visited ?? []), checked: p.checked ?? {}, handled: p.handled ?? {}, seen: new Set(p.seen ?? []) };
+    // A file's mark holds while its diff is the one it was ticked on (pr.js keepViewed): after a push, the files whose
+    // change is another one are to be read again.
+    const kept = keepViewed(p.seen ?? [], p.seenKeys ?? null, patch);
+    this.prog = { visited: new Set(p.visited ?? []), checked: p.checked ?? {}, handled: p.handled ?? {}, seen: new Set(kept.seen), keys: kept.keys };
     this.collapsed = new Set([...this.prog.seen, ...foldOnOpen(this.patch)]);
     this.takeResume(url, p);
     this.hunks = hunks; this.fileHunks = fileHunks;
@@ -906,7 +909,7 @@ export const ReviewMode = {
   saveProgress(cx) {
     const url = this.prSel?.url, p = this.prog;
     if (!url) return;
-    const value = { visited: [...p.visited], checked: p.checked, handled: p.handled, seen: [...p.seen], ui: this.uiState(), at: Date.now() };
+    const value = { visited: [...p.visited], checked: p.checked, handled: p.handled, seen: [...p.seen], seenKeys: Object.fromEntries([...p.seen].filter((x) => p.keys?.[x]).map((x) => [x, p.keys[x]])), ui: this.uiState(), at: Date.now() };
     cx.spawn(async (cx) => {
       try {
         for (let attempt = 0; ; attempt++) {
@@ -2063,7 +2066,7 @@ export const ReviewMode = {
 
   toggleSeen(path, cx) {
     if (this.prog.seen.has(path)) { this.prog.seen.delete(path); this.collapsed.delete(path); }
-    else { this.prog.seen.add(path); this.collapsed.add(path); }
+    else { this.prog.seen.add(path); this.collapsed.add(path); (this.prog.keys ??= {})[path] = fileKey(this.patch?.find((f) => f.path === path)); }
     this.saveProgress(cx);
   },
 

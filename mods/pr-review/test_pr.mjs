@@ -1205,3 +1205,17 @@ console.log("ok");
   assert.equal(sameCause(api, same), false, "the same effect sentence in two files is not one cause by itself");
   console.log("ok one effect near by is one finding");
 }
+
+// "Viewed" survives a push where the file's diff is the same (other line numbers and blob ids are the same diff),
+// and goes where the change is another one; marks saved before keys existed are kept.
+{
+  const a = { path: "a.js", lines: ["index 1..2 100644", "@@ -1,2 +1,2 @@ fn", "-x", "+y"] }, b = { path: "b.js", lines: ["@@ -1 +1 @@", "-p", "+q"] };
+  const moved = { path: "a.js", lines: ["index 7..8 100644", "@@ -9,2 +9,2 @@ fn", "-x", "+y"] }, changed = { path: "b.js", lines: ["@@ -1 +1 @@", "-p", "+r"] };
+  assert.equal(pr.fileKey(a), pr.fileKey(moved));
+  assert.notEqual(pr.fileKey(b), pr.fileKey(changed));
+  const keys = { "a.js": pr.fileKey(a), "b.js": pr.fileKey(b) };
+  assert.deepEqual(pr.keepViewed(["a.js", "b.js"], keys, [moved, changed]), { seen: ["a.js"], keys: { "a.js": pr.fileKey(a) } });
+  assert.deepEqual(pr.keepViewed(["a.js", "b.js"], null, [a, changed]).seen, ["a.js", "b.js"]); // an old save: kept, keyed now
+  assert.equal(pr.keepViewed(["a.js"], null, [a]).keys["a.js"], pr.fileKey(a));
+  assert.deepEqual(pr.keepViewed(["gone.js"], { "gone.js": "x" }, [a]), { seen: ["gone.js"], keys: { "gone.js": "x" } });
+}

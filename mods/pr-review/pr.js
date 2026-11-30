@@ -153,6 +153,24 @@ export function hash(text) {
   return h.toString(16).padStart(8, "0");
 }
 
+// A file's "Viewed" mark is kept by its diff: the patch without the hunks' line numbers and the blob ids, so a push
+// that leaves this file's change as it was keeps the mark, and one that changes it drops it.
+export const fileKey = (f) => hash((f?.lines ?? []).filter((l) => !l.startsWith("index ")).map((l) => (l.startsWith("@@") ? l.replace(/^@@[^@]*@@/, "@@") : l)).join("\n"));
+// The marks that still hold for today's diff: {seen: [path], keys: {path: fileKey}}. A mark saved before marks had
+// keys (keys null, or none for that path) is kept and gets today's key; a path that is no longer in the diff keeps its
+// mark and key (it shows nowhere; a later push may bring it back unchanged).
+export function keepViewed(seen = [], keys = null, files = []) {
+  const byPath = new Map(files.map((f) => [f.path, f])), out = [], outKeys = {};
+  for (const p of seen) {
+    const f = byPath.get(p), was = keys?.[p];
+    if (!f) { out.push(p); if (was) outKeys[p] = was; continue; }
+    const now = fileKey(f);
+    if (was && was !== now) continue; // the file's change is another one now: read it again
+    out.push(p); outKeys[p] = now;
+  }
+  return { seen: out, keys: outKeys };
+}
+
 // Every hunk of a splitPatch result with a stable id (path + its lines without the @@ numbers, so a moved
 // hunk keeps it) and a short alias h1..hn for the model.
 export function hunksOf(files) {
