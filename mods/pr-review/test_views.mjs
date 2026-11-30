@@ -1320,3 +1320,12 @@ assert.ok(textW("Loan status model", 12.5) > textW("Model", 12.5));
   assert.deepEqual([miniRowPx(tree({ px: 36 }), "other", false), miniRowPx(null, "mini", false)], [null, null], "not in this layout: nothing");
   console.log("mini row ok");
 }
+
+// ---- a space's PRs: one repo whose host fails does not fail the others
+import { eachRepo } from "./views.js";
+{
+  const ask = async (r) => { if (r === "bad") throw new Error("gh: not found"); return [r + "#1"]; };
+  assert.deepEqual(await eachRepo(["a", "bad", "b"], ask), ["a#1", "b#1"], "the repos that answered are listed");
+  await assert.rejects(eachRepo(["bad"], ask), /not found/, "every repo failed: the list says why");
+  assert.deepEqual(await eachRepo([], ask), []);
+}

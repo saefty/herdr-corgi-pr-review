@@ -654,4 +654,14 @@ S.files.set("/h/pr-data/prs.json", JSON.stringify({ generated: new Date().toISOS
     assert.ok(made.spawn > 0 && made.timer > 0, "a live window: init starts its tasks and its timer");
   } finally { S.checking = false; S.exec = null; }
 }
+// ---- a remote on a host that is neither GitHub nor GitLab has no slug: no gh or glab call is made for it
+{
+  const origin = { "/gh": "git@github.com:o/r.git", "/gl": "https://gitlab.com/g/sub/p.git", "/other": "git@git.example.org:o/r.git" };
+  S.exec = async (cmd, args, o) => ({ code: 0, stdout: origin[o?.cwd] + "\n", stderr: "" });
+  const v = new PrReview(); v.init({}, cx); await flush();
+  assert.deepEqual(await v.slugInfo("/gh"), { slug: "o/r", host: "github" });
+  assert.deepEqual(await v.slugInfo("/gl"), { slug: "g/sub/p", host: "gitlab" });
+  assert.equal(await v.slugInfo("/other"), null, "an unknown host is not sent to gh api graphql");
+  S.exec = null;
+}
 console.log("panel ok");

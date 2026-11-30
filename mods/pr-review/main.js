@@ -26,7 +26,7 @@ import { tabArgs } from "./threads.js"; // a new Claude tab with the PR's text: 
 import { loadDiff, saveDiff } from "./diffcache.js";
 import { setupBanner, renderSetup, loadSetup, runSetup, openUrl, readConfig } from "./setup-view.js";
 import { chip, PRIORITY_TIP, layoutPump } from "./stack.js";
-import { panelState, bodyTab, DONE_DAYS, diffTooLarge, filesToDiff, isOpenPr, byState, listRows, riskSignal, progressText, pendingText, rowMarks, mineGroups, progressRows, removedText, withPick, openSig, panelShown, byRef, fileRisk, leftNow, wrapCode, codeCols, sliceSpans, markLabel, textW, panelButtons, panelHit, panelPress, PANEL_EDGE, spaceFolders, headBranch, spaceBranches, branchPrQuery, branchPrs, spaceOrder, focusedPr, spaceEmpty, worktreePrs } from "./views.js";
+import { panelState, bodyTab, DONE_DAYS, diffTooLarge, filesToDiff, isOpenPr, byState, listRows, riskSignal, progressText, pendingText, rowMarks, mineGroups, progressRows, removedText, withPick, openSig, panelShown, byRef, fileRisk, leftNow, wrapCode, codeCols, sliceSpans, markLabel, textW, panelButtons, panelHit, panelPress, PANEL_EDGE, spaceFolders, headBranch, spaceBranches, eachRepo, branchPrQuery, branchPrs, spaceOrder, focusedPr, spaceEmpty, worktreePrs } from "./views.js";
 import { keepLast, dragPath, miniRowPx } from "./views.js"; // every cache has a limit; a file head's path to drag; the chip's own row
 import { ReviewMode, startReview, startExplore, saveKey, flowCard, modelPills, modelLabel, renderReviews, renderAgentBar, renderKeys, renderCardMenu, renderMini, miniModel, resumeMini } from "./review.js";
 import { highlightJob, highlightStep, langOf, firstLineOf, colors, renderLine, editorSyntax } from "./syntax.js";
@@ -816,7 +816,8 @@ export default class PrReview extends View {
     if (!this.slugs.has(root)) {
       const r = await exec("git", ["remote", "get-url", "origin"], { cwd: root }).catch(() => null);
       const parsed = parseRemote(r?.stdout.trim() ?? "", { host: this.cfg?.host });
-      this.slugs.set(root, parsed?.repo ? { slug: parsed.repo, host: parsed.host } : null);
+      // A host that is neither GitHub nor GitLab has no PRs to ask about: null, as before GitLab was read.
+      this.slugs.set(root, parsed?.repo && parsed.host ? { slug: parsed.repo, host: parsed.host } : null);
     }
     return this.slugs.get(root);
   }
@@ -884,12 +885,12 @@ export default class PrReview extends View {
       if (stale()) return;
       this.spaceHeads = new Map(found.map((c) => [c.cwd, c]));
       key = repos.length ? `space:${hash(JSON.stringify(repos.map((r) => [r.slug, r.branches])))}` : null; why = spaceEmpty(found, repos);
-      fetch = async () => (await Promise.all(repos.map(async (r) => {
-        const list = r.host === "gitlab"
-          ? await this.glabBranches(r.slug, r.branches)
-          : branchPrs(await gh(["api", "graphql", "-f", `query=${branchPrQuery(r.slug, r.branches)}`]));
+      fetch = () => eachRepo(repos, async (r) => {
+        const list = r.host === "gitlab" ? await this.glabBranches(r.slug, r.branches)
+          : r.host === "github" ? branchPrs(await gh(["api", "graphql", "-f", `query=${branchPrQuery(r.slug, r.branches)}`]))
+          : [];
         return list.map((p) => ghTarget(p, { repo: r.slug, cwd: r.roots[p.headRefName] ?? null, source: now, context: this.contextOfPr(r.slug, r.roots[p.headRefName] ?? null, spaceC) }));
-      }))).flat();
+      });
     } else if (now === "repo") {
       key = sr ? `repo:${sr.slug}` : null;
       fetch = async () => (sr.host === "gitlab"
