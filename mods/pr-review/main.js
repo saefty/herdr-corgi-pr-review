@@ -809,7 +809,7 @@ export default class PrReview extends View {
   // The active space's repo: {root, slug, host}, or null outside a repo whose origin names one.
   async spaceRepo() {
     const cwd = location().cwd, repo = cwd ? await this.repoOf(cwd) : null, info = repo ? await this.slugInfo(repo.root) : null;
-    return info?.slug ? { root: repo.root, slug: info.slug, host: info.host } : null;
+    return info?.slug ? { root: repo.root, slug: info.slug, host: info.host, hostname: info.hostname } : null;
   }
   // A repo's path on its host and which host that is, from its origin (one git call per repo, remembered).
   async slugInfo(root) {
@@ -817,7 +817,7 @@ export default class PrReview extends View {
       const r = await exec("git", ["remote", "get-url", "origin"], { cwd: root }).catch(() => null);
       const parsed = parseRemote(r?.stdout.trim() ?? "", { host: this.cfg?.host });
       // A host that is neither GitHub nor GitLab has no PRs to ask about: null, as before GitLab was read.
-      this.slugs.set(root, parsed?.repo && parsed.host ? { slug: parsed.repo, host: parsed.host } : null);
+      this.slugs.set(root, parsed?.repo && parsed.host ? { slug: parsed.repo, host: parsed.host, hostname: parsed.hostname } : null);
     }
     return this.slugs.get(root);
   }
@@ -828,7 +828,7 @@ export default class PrReview extends View {
     const repo = await this.repoOf(cwd);
     if (!repo) return null;
     const info = await this.slugInfo(repo.root);
-    return { cwd, root: repo.root, base: repo.base, slug: info?.slug ?? null, host: info?.host ?? null, branch: headBranch(await readTextFile(`${repo.gitdir}/HEAD`).catch(() => null)) };
+    return { cwd, root: repo.root, base: repo.base, slug: info?.slug ?? null, host: info?.host ?? null, hostname: info?.hostname ?? null, branch: headBranch(await readTextFile(`${repo.gitdir}/HEAD`).catch(() => null)) };
   }
 
   // A PR's context for one you didn't open: the contexts' rules on its folder and remote, else the context your
@@ -859,15 +859,16 @@ export default class PrReview extends View {
     });
   }
 
-  // A GitLab project's open merge requests of these branches, as the PR objects ghTarget reads (mrs.py).
-  async glabBranches(slug, branches) {
-    const r = await exec("python3", [`${appHome()}/mods/pr-review/mrs.py`, "branches", slug, ...(branches ?? [])], { timeout: 60000 }).catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
+  // A GitLab project's open merge requests of these branches, as the PR objects ghTarget reads (mrs.py). The project
+  // goes as its URL, so a self-hosted GitLab is asked, not gitlab.com.
+  async glabBranches(slug, branches, hostname) {
+    const r = await exec("python3", [`${appHome()}/mods/pr-review/mrs.py`, "branches", `https://${hostname}/${slug}`, ...(branches ?? [])], { timeout: 60000 }).catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
     if (r.code !== 0) throw new Error(String(r.stderr ?? "").trim().slice(0, 200) || "mrs.py branches failed");
     return JSON.parse(r.stdout);
   }
   // A GitLab project's open merge requests, as the PR objects ghTarget reads (mrs.py).
-  async glabMerges(slug) {
-    const r = await exec("python3", [`${appHome()}/mods/pr-review/mrs.py`, "list", slug], { timeout: 60000 }).catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
+  async glabMerges(slug, hostname) {
+    const r = await exec("python3", [`${appHome()}/mods/pr-review/mrs.py`, "list", `https://${hostname}/${slug}`], { timeout: 60000 }).catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
     if (r.code !== 0) throw new Error(String(r.stderr ?? "").trim().slice(0, 200) || "mrs.py list failed");
     return JSON.parse(r.stdout);
   }
@@ -886,7 +887,7 @@ export default class PrReview extends View {
       this.spaceHeads = new Map(found.map((c) => [c.cwd, c]));
       key = repos.length ? `space:${hash(JSON.stringify(repos.map((r) => [r.slug, r.branches])))}` : null; why = spaceEmpty(found, repos);
       fetch = () => eachRepo(repos, async (r) => {
-        const list = r.host === "gitlab" ? await this.glabBranches(r.slug, r.branches)
+        const list = r.host === "gitlab" ? await this.glabBranches(r.slug, r.branches, r.hostname)
           : r.host === "github" ? branchPrs(await gh(["api", "graphql", "-f", `query=${branchPrQuery(r.slug, r.branches)}`]))
           : [];
         return list.map((p) => ghTarget(p, { repo: r.slug, cwd: r.roots[p.headRefName] ?? null, source: now, context: this.contextOfPr(r.slug, r.roots[p.headRefName] ?? null, spaceC) }));
@@ -894,7 +895,7 @@ export default class PrReview extends View {
     } else if (now === "repo") {
       key = sr ? `repo:${sr.slug}` : null;
       fetch = async () => (sr.host === "gitlab"
-        ? (await this.glabMerges(sr.slug)).map((p) => ghTarget(p, { repo: sr.slug, cwd: sr.root, source: now, context: this.contextOfPr(sr.slug, sr.root, spaceC) }))
+        ? (await this.glabMerges(sr.slug, sr.hostname)).map((p) => ghTarget(p, { repo: sr.slug, cwd: sr.root, source: now, context: this.contextOfPr(sr.slug, sr.root, spaceC) }))
         : (await gh(["pr", "list", "-R", sr.slug, "--state", "open", "--limit", "50", "--json", GH_FIELDS])).map((p) => ghTarget(p, { repo: sr.slug, cwd: sr.root, source: now, context: this.contextOfPr(sr.slug, sr.root, spaceC) })));
     } else {
       key = "review";

@@ -13,7 +13,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, TextView, v_virtual_list, VirtualListScrollHandle, ScrollHandle, Textarea, TextareaState, Input, InputState, HoverCard } from "gpui-base";
 import { exec, hc, run, focused, pickFolder, theme, settings, readTextFile, writeTextFile, shared, setShared, appHome, nextCommand, watchFolder, openOverlay, closeOverlay, props, home, placement } from "herdr";
 import { spaces, agents, terminals, watch } from "./live.js";
-import { hostOfLink } from "./host.js"; // never straight from Herdr (live.js says why)
+import { hostOfLink, parseLink } from "./host.js"; // never straight from Herdr (live.js says why)
 import { parseReports, findingStatus, mergeFindings, findingCounts, countLine, runsOf, fixPrompt, hash, touchReview, expireReviews, resumeFields, itemKeys, expandTabs, tokenAt } from "./pr.js";
 import * as C from "./context.js";
 import { hasTool, copyText, openUrl, loadSetup, readConfig } from "./setup-view.js";
@@ -5127,7 +5127,7 @@ export const ReviewMode = {
     const argv = [...this.ctxEnv(this.ctxId()), "gh", "repo", "view", repo, "--json", "visibility", "--jq", ".visibility"];
     cx.spawn(async (cx) => {
       const r = gitlab
-        ? await exec("python3", [`${appHome()}/mods/pr-review/mrs.py`, "visibility", repo], { timeout: 20000 }).catch(() => null)
+        ? await exec("python3", [`${appHome()}/mods/pr-review/mrs.py`, "visibility", `https://${parseLink(this.prSel.url).hostname}/${repo}`], { timeout: 20000 }).catch(() => null) // the URL carries a self-hosted GitLab's name
         : await exec(argv[0], argv.slice(1), { timeout: 20000 }).catch(() => null);
       if (r?.code === 0 && r.stdout.trim()) { this.repoVis = { ...this.repoVis, [repo]: r.stdout.trim() }; cx.notify(); }
     });

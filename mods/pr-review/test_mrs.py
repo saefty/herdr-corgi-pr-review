@@ -64,7 +64,34 @@ assert calls[-1][:3] == ["glab", "api", "projects/g%2Fsub%2Fp/repository/files/s
 mrs.subprocess.run = fake(json.dumps({"visibility": "private"}))
 assert mrs.visibility("g/sub/p") == "private"
 assert calls[-1][2] == "projects/g%2Fsub%2Fp", calls[-1]
-assert mrs.glab("gitlab.com") == ["glab"] and mrs.glab("gitlab.example.com") == ["glab", "--hostname", "gitlab.example.com"]
+# A self-hosted GitLab: --hostname goes to `glab api` (glab itself has no such flag), and `glab mr` gets the project's
+# URL as --repo; gitlab.com needs neither. A project given by its URL (main.js) carries its host the same way.
+SELF = "https://git.example.org/g/sub/p/-/merge_requests/7"
+mrs.subprocess.run = fake(json.dumps(MR))
+mrs.view(SELF)
+assert calls[-1][:6] == ["glab", "mr", "view", "7", "--repo", "https://git.example.org/g/sub/p"], calls[-1]
+mrs.subprocess.run = fake("[]")
+mrs.threads(SELF)
+assert calls[-1][:4] == ["glab", "api", "--hostname", "git.example.org"], calls[-1]
+mrs.subprocess.run = fake(json.dumps({"visibility": "internal"}))
+assert mrs.visibility("https://git.example.org/g/sub/p") == "internal"
+assert calls[-1] == ["glab", "api", "--hostname", "git.example.org", "projects/g%2Fsub%2Fp"], calls[-1]
+mrs.subprocess.run = fake("[]")
+mrs.list_open("https://git.example.org/g/sub/p")
+assert calls[-1][3:5] == ["--repo", "https://git.example.org/g/sub/p"], calls[-1]
+mrs.list_open("g/p")
+assert calls[-1][3:5] == ["--repo", "g/p"], calls[-1]
+
+
+# No glab on the machine: one sentence that says what to install, not a traceback.
+def missing(args, **kw):
+    raise FileNotFoundError(args[0])
+mrs.subprocess.run = missing
+try:
+    mrs.diff(SELF)
+    raise AssertionError("a missing glab must stop the script")
+except SystemExit as e:
+    assert "glab is not installed" in str(e), e
 print("file and visibility ok")
 
 

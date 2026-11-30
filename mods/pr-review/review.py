@@ -266,7 +266,10 @@ def task(pr, tickets=True):
     link = host.parse_link(pr)
     if link and link["host"] == host.GITLAB:
         project = quote(link["repo"], safe="")
-        r = subprocess.run(["glab", "api", f"projects/{project}/merge_requests/{link['number']}"], capture_output=True, text=True, timeout=60)
+        try:
+            r = subprocess.run(host.glab_api(link["hostname"]) + [f"projects/{project}/merge_requests/{link['number']}"], capture_output=True, text=True, timeout=60)
+        except FileNotFoundError:
+            raise RuntimeError(host.GLAB_MISSING) from None
         if r.returncode != 0:
             raise RuntimeError(f"glab api: {(r.stderr or r.stdout).strip()[:200]}")
         got = json.loads(r.stdout)

@@ -89,3 +89,16 @@ def web_url(link):
     if link.get("host") == GITLAB:
         return f"https://{link['hostname']}/{link['repo']}/-/merge_requests/{link['number']}"
     return f"https://{link['hostname']}/{link['repo']}/pull/{link['number']}"
+
+
+GLAB_MISSING = "glab is not installed. Install it and sign in with `glab auth login` (README, Requirements)."
+
+
+def glab_api(hostname):
+    """`glab api` for that GitLab: --hostname is a flag of `glab api`, not of glab itself; gitlab.com needs none."""
+    return ["glab", "api"] + (["--hostname", hostname] if hostname and hostname != "gitlab.com" else [])
+
+
+def glab_repo(hostname, repo):
+    """--repo for `glab mr …`: a self-hosted project as its full URL, which glab takes in place of group/project."""
+    return ["--repo", f"https://{hostname}/{repo}" if hostname and hostname != "gitlab.com" else repo]

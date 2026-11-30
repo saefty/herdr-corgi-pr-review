@@ -387,4 +387,14 @@ got = review.task("https://gitlab.com/g/sub/p/-/merge_requests/7", tickets=False
 assert got["title"] == "Add a tab" and got["text"].startswith("PR: Add a tab") and got["text"].endswith("Why."), got
 assert calls[-1][:3] == ["glab", "api", "projects/g%2Fsub%2Fp/merge_requests/7"], calls[-1]
 assert got["jira"] is None
+
+
+def missing(args, **kw):
+    raise FileNotFoundError(args[0])
+review.subprocess.run = missing
+try:
+    review.task("https://git.example.org/g/p/-/merge_requests/7", tickets=False)
+    raise AssertionError("a missing glab must be said")
+except RuntimeError as e:
+    assert "glab is not installed" in str(e), e
 print("merge request task ok")

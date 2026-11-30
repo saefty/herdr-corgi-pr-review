@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """GitLab merge requests for the panel, in the shape the GitHub path already produces.
 
-  python3 mrs.py list <group/project>        open MRs as PR objects ({number, title, url, ...}, see to_pr)
+  python3 mrs.py list <project>              open MRs as PR objects ({number, title, url, ...}, see to_pr)
   python3 mrs.py diff <merge request url>    the MR's unified diff, as `gh pr diff` gives it
   python3 mrs.py view <merge request url>    one MR as a PR object, with its head
   python3 mrs.py threads <merge request url> the line comments and their threads, as the review reads GitHub's
   python3 mrs.py file <merge request url> <path>   that file at the MR's head commit
-  python3 mrs.py visibility <group/project>  the project's visibility (public, internal, private)
-  python3 mrs.py branches <group/project> <branch> ...   open MRs of these source branches
+  python3 mrs.py visibility <project>        the project's visibility (public, internal, private)
+  python3 mrs.py branches <project> <branch> ...   open MRs of these source branches
+
+<project> is group/project on gitlab.com, or the project's web URL (https://<host>/<group>/<project>) elsewhere.
 
 Every call goes through `glab`, which must be signed in (`glab auth login`). A failure prints the reason to stderr and
 exits 1; the caller shows it as the list's or the diff's error.
@@ -18,16 +20,28 @@ import subprocess
 import sys
 from urllib.parse import quote
 
-GLAB = ["glab"]
+sys.dont_write_bytecode = True  # a .pyc in the mod's folder reloads the mod
+import host
+
 URL = re.compile(r"^https://([\w.-]+)/(.+?)/-/merge_requests/(\d+)")
+PROJECT = re.compile(r"^https://([\w.-]+)/(.+?)/?$")
 
 
 def run(args, cwd=None):
-    r = subprocess.run(args, capture_output=True, text=True, cwd=cwd, timeout=120)
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, cwd=cwd, timeout=120)
+    except FileNotFoundError:
+        raise SystemExit(host.GLAB_MISSING) from None
     if r.returncode != 0:
         why = (r.stderr or r.stdout or "").strip().splitlines()
         raise SystemExit(f"{' '.join(args[:3])}: {why[0] if why else f'exit {r.returncode}'}")
     return r.stdout
+
+
+def project(target):
+    """(hostname, group/project) of a project: its web URL (a self-hosted GitLab), else a bare path on gitlab.com."""
+    m = PROJECT.match(str(target or "").strip())
+    return (m.group(1), m.group(2)) if m else (None, target)
 
 
 def parse(url):
@@ -83,7 +97,7 @@ def threads(url):
     if not ref:
         raise SystemExit(f"not a merge request link: {url}")
     path = f"projects/{quote(ref['repo'], safe='')}/merge_requests/{ref['iid']}/discussions"
-    talks, comments, states = pages(run(GLAB + ["api", "--paginate", f"{path}?per_page=100"])), [], []
+    talks, comments, states = pages(run(host.glab_api(ref["hostname"]) + ["--paginate", f"{path}?per_page=100"])), [], []
     for d in talks:
         notes = [n for n in d.get("notes", []) if not n.get("system")]
         placed = [n for n in notes if n.get("position")]
@@ -106,50 +120,46 @@ def threads(url):
     return {"comments": comments, "threads": states}
 
 
-def glab(hostname):
-    """glab for that host: it defaults to gitlab.com."""
-    return GLAB if not hostname or hostname == "gitlab.com" else GLAB + ["--hostname", hostname]
-
-
 def file_at(url, path):
     """A file of the MR's head commit, as its text."""
     ref = parse(url)
     if not ref:
         raise SystemExit(f"not a merge request link: {url}")
     head = view(url)["headRefOid"]
-    project = quote(ref["repo"], safe="")
-    return run(glab(ref["hostname"]) + ["api", f"projects/{project}/repository/files/{quote(path, safe='')}/raw?ref={head}"])
+    path_id = quote(ref["repo"], safe="")
+    return run(host.glab_api(ref["hostname"]) + [f"projects/{path_id}/repository/files/{quote(path, safe='')}/raw?ref={head}"])
 
 
-def visibility(repo):
+def visibility(target):
     """A project's visibility, as `gh repo view --json visibility` gives it for GitHub."""
-    got = json.loads(run(GLAB + ["api", f"projects/{quote(repo, safe='')}"]))
+    hostname, repo = project(target)
+    got = json.loads(run(host.glab_api(hostname) + [f"projects/{quote(repo, safe='')}"]))
     return str(got.get("visibility") or "").strip() or "unknown"
 
 
-def branches(repo, names):
+def branches(target, names):
     """A project's open merge requests whose source branch is one of these, as PR objects (a space's branches)."""
     want = {n for n in names if n}
-    got = json.loads(run(GLAB + ["mr", "list", "--repo", repo, "--per-page", "100", "--output", "json"]) or "[]")
+    got = json.loads(run(["glab", "mr", "list", *host.glab_repo(*project(target)), "--per-page", "100", "--output", "json"]) or "[]")
     return [to_pr(m) for m in got if m.get("source_branch") in want]
 
 
-def list_open(repo):
-    return [to_pr(m) for m in json.loads(run(GLAB + ["mr", "list", "--repo", repo, "--per-page", "50", "--output", "json"]))]
+def list_open(target):
+    return [to_pr(m) for m in json.loads(run(["glab", "mr", "list", *host.glab_repo(*project(target)), "--per-page", "50", "--output", "json"]))]
 
 
 def view(url):
     ref = parse(url)
     if not ref:
         raise SystemExit(f"not a merge request link: {url}")
-    return to_pr(json.loads(run(GLAB + ["mr", "view", str(ref["iid"]), "--repo", ref["repo"], "--output", "json"])))
+    return to_pr(json.loads(run(["glab", "mr", "view", str(ref["iid"]), *host.glab_repo(ref["hostname"], ref["repo"]), "--output", "json"])))
 
 
 def diff(url):
     ref = parse(url)
     if not ref:
         raise SystemExit(f"not a merge request link: {url}")
-    return run(GLAB + ["mr", "diff", str(ref["iid"]), "--repo", ref["repo"]])
+    return run(["glab", "mr", "diff", str(ref["iid"]), *host.glab_repo(ref["hostname"], ref["repo"])])
 
 
 def main(argv):

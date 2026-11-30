@@ -156,10 +156,10 @@ def glab_state(link):
     """Checks and mergeability of a merge request from its project's API: pipelines as the check rows, conflicts and
     detailed_merge_status as mergeable and merge_state."""
     project = quote(link["repo"], safe="")
-    pipes = json.loads(run(["glab", "api", f"projects/{project}/merge_requests/{link['number']}/pipelines?per_page=10"]) or "[]")
+    pipes = json.loads(run(host.glab_api(link.get("hostname")) + [f"projects/{project}/merge_requests/{link['number']}/pipelines?per_page=10"]) or "[]")
     bucket = {"success": "pass", "failed": "fail", "canceled": "cancel", "running": "pending", "pending": "pending"}
     checks = [{"name": f"Pipeline #{p.get('id')}", "bucket": bucket.get(str(p.get("status")), "pending"), "link": p.get("web_url")} for p in pipes]
-    mr = json.loads(run(["glab", "api", f"projects/{project}/merge_requests/{link['number']}"]) or "{}")
+    mr = json.loads(run(host.glab_api(link.get("hostname")) + [f"projects/{project}/merge_requests/{link['number']}"]) or "{}")
     state = str(mr.get("detailed_merge_status") or mr.get("merge_status") or "")
     mergeable = "CONFLICTING" if mr.get("has_conflicts") or state in ("conflict", "cannot_be_merged") else ("MERGEABLE" if state else None)
     return checks, mergeable, state or None

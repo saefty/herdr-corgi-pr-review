@@ -659,8 +659,8 @@ S.files.set("/h/pr-data/prs.json", JSON.stringify({ generated: new Date().toISOS
   const origin = { "/gh": "git@github.com:o/r.git", "/gl": "https://gitlab.com/g/sub/p.git", "/other": "git@git.example.org:o/r.git" };
   S.exec = async (cmd, args, o) => ({ code: 0, stdout: origin[o?.cwd] + "\n", stderr: "" });
   const v = new PrReview(); v.init({}, cx); await flush();
-  assert.deepEqual(await v.slugInfo("/gh"), { slug: "o/r", host: "github" });
-  assert.deepEqual(await v.slugInfo("/gl"), { slug: "g/sub/p", host: "gitlab" });
+  assert.deepEqual(await v.slugInfo("/gh"), { slug: "o/r", host: "github", hostname: "github.com" });
+  assert.deepEqual(await v.slugInfo("/gl"), { slug: "g/sub/p", host: "gitlab", hostname: "gitlab.com" });
   assert.equal(await v.slugInfo("/other"), null, "an unknown host is not sent to gh api graphql");
   S.exec = null;
 }

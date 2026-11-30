@@ -76,4 +76,6 @@ checks, mergeable, state = related.glab_state({"repo": "g/sub/p", "number": 7})
 assert [(c["name"], c["bucket"]) for c in checks] == [("Pipeline #12", "pass"), ("Pipeline #13", "pending")], checks
 assert (mergeable, state) == ("MERGEABLE", "mergeable"), (mergeable, state)
 assert calls[0][:3] == ["glab", "api", "projects/g%2Fsub%2Fp/merge_requests/7/pipelines?per_page=10"], calls[0]
+related.glab_state({"hostname": "git.example.org", "repo": "g/p", "number": 7})
+assert all(c[:4] == ["glab", "api", "--hostname", "git.example.org"] for c in calls[2:]), calls  # a self-hosted GitLab
 print("merge request context ok")
