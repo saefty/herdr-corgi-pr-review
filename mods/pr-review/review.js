@@ -14,7 +14,7 @@ import { v_flex, h_flex, Scrollbar, TextView, v_virtual_list, VirtualListScrollH
 import { exec, hc, run, focused, pickFolder, theme, settings, readTextFile, writeTextFile, shared, setShared, appHome, nextCommand, watchFolder, openOverlay, closeOverlay, props, home, placement } from "herdr";
 import { spaces, agents, terminals, watch } from "./live.js";
 import { shownName } from "./names.js";
-import { hostOfLink, parseLink, hostWord } from "./host.js"; // never straight from Herdr (live.js says why)
+import { hostOfLink, parseLink, hostWord, GITHUB, GITLAB } from "./host.js"; // never straight from Herdr (live.js says why)
 import { parseReports, findingStatus, mergeFindings, findingCounts, countLine, runsOf, runIsStale, fixPrompt, hash, touchReview, expireReviews, resumeFields, itemKeys, expandTabs, tokenAt } from "./pr.js";
 import * as C from "./context.js";
 import { hasTool, copyText, openUrl, loadSetup, readConfig, harnessSet } from "./setup-view.js";
@@ -727,6 +727,7 @@ export const ReviewMode = {
   async onSource(cx) {
     const url = this.prSel?.url;
     if (!url || !this.patch) return;
+    this.resolveLogin(cx); // who you are on this host, before the first frame decides trust and whose words these are
     // Herdr stops a script slice after ~50 ms ("interrupted"): a big PR's hunks are made file by file, with a pause
     // (a timer, so a fresh slice) every 12 ms; the same ids and aliases as hunksOf over the whole patch.
     const patch = this.patch, hunks = [], fileHunks = new Map(), saved = this.resumeOf(url), keys = new Map();
@@ -780,8 +781,36 @@ export const ReviewMode = {
   trustedPr(pr = this.prSel) {
     if (!pr) return false;
     if (pr.space || !pr.source || pr.source === "mine") return true;
-    if (pr.author && pr.author === shared("gh.login")) return true;
+    if (pr.author && pr.author === this.hostLogin(pr)) return true;
     return (shared("pr-review.trusted") ?? []).includes(pr.url) || (shared("pr-review.trustedRepos") ?? []).includes(pr.repo);
+  },
+  // Who you are on a PR's host, kept in shared state as host.logins = {github, gitlab}; gh.login stays the GitHub one
+  // for the parts that read it. Null while unknown: a host that cannot be asked leaves its comments someone else's
+  // (the old behaviour), never yours.
+  hostLogin(pr = this.prSel) {
+    const host = hostOfLink(pr?.url);
+    return shared("host.logins")?.[host] ?? (host === GITHUB ? shared("gh.login") ?? null : null);
+  },
+  // Ask the PR's host once who you are: `gh api user` on GitHub, `glab api user` on GitLab (its `username` is the
+  // login). Asked when the review opens and again after a checkout; a host that cannot be asked keeps the null.
+  resolveLogin(cx) {
+    const host = hostOfLink(this.prSel?.url);
+    if (!host || shared("host.logins")?.[host] || (host === GITHUB && shared("gh.login"))) return;
+    this.loginIn ??= new Set();
+    if (this.loginIn.has(host)) return;
+    this.loginIn.add(host);
+    const argv = host === GITLAB ? ["glab", "api", "user"] : ["gh", "api", "user", "--jq", ".login"];
+    cx.spawn(async (cx) => {
+      const r = await exec(argv[0], argv.slice(1), { timeout: 20000 }).catch(() => null);
+      let login = "";
+      if (r?.code === 0) {
+        try { login = String(host === GITLAB ? JSON.parse(r.stdout).username ?? "" : r.stdout ?? "").trim(); } catch { login = ""; }
+      }
+      if (!login) return; // the host could not be asked: nothing claims your comments
+      setShared("host.logins", { ...(shared("host.logins") ?? {}), [host]: login });
+      if (host === GITHUB) setShared("gh.login", login);
+      this.applyTrust(); cx.notify();
+    });
   },
   // Like VS Code's Workspace Trust: asked once per PR (Restricted Mode stays until you trust it).
   trustAsked(pr = this.prSel) { return (shared("pr-review.trustAsked") ?? []).includes(pr?.url); },
@@ -861,7 +890,7 @@ export const ReviewMode = {
       this.head ??= w.head;
       this.worktree = { url, head: w.head, path: w.path };
       putShared("review.worktree", this.worktree);
-      if (!shared("gh.login")) exec("gh", ["api", "user", "--jq", ".login"]).then((r) => { if (r.code === 0) { setShared("gh.login", r.stdout.trim()); this.applyTrust(); } }).catch(() => null);
+      this.resolveLogin(cx);
       this.applyTrust();
       if (this.pendingRun) { this.pendingRun = false; this.loadAi(cx, "run"); }
       const queued = this.pendingReviewer; this.pendingReviewer = null;
@@ -2368,7 +2397,7 @@ export const ReviewMode = {
     const th = this.threads().find((t) => t.id === this.replyTo), text = this.replyIn.value().trim();
     if (!th || !text) return;
     const replies = this.replies[th.id] ?? [], key = this.threadKey();
-    this.previewSend(cx, { what: "Reply", own: text, guard: TH.foreignComment(th, shared("gh.login")), prompt: TH.followupPrompt({ pr: this.pr, thread: th, replies, text, file: this.repliesFile(), lang: this.lang(), login: shared("gh.login") }),
+    this.previewSend(cx, { what: "Reply", own: text, guard: TH.foreignComment(th, this.hostLogin()), prompt: TH.followupPrompt({ pr: this.pr, thread: th, replies, text, file: this.repliesFile(), lang: this.lang(), login: this.hostLogin() }),
       onSent: (cx) => { this.updateThreads(cx, (d) => TH.addFollowup(d, key, th.id, text, replies.length)); this.replyIn.set_value(""); this.replyTo = null; } });
   },
   // A thread's buttons, left to right (clicks placed by x in onItem): Reply, the agent's last commit, GitHub, fold.
@@ -2414,8 +2443,8 @@ export const ReviewMode = {
     const comments = this.commentsById(ids), said = (c) => `${c.by ? `@${c.by} on ${hostName(this.prSel?.url)} · ` : ""}${c.file} ${uiLine(c)}: ${c.text}`;
     // foreign: one of them is a GitHub comment by someone else (threads.js foreignComment): its fix never runs
     // unattended and never in the PR's own session, whatever the PR's trust (previewFix, startSubFix, mainOffered).
-    return { comments, items: comments.map((c) => ({ kind: "comment", id: c.id })), labels: comments.map(said), foreign: TH.hasForeign(comments, shared("gh.login")),
-      prompt: (sub, lang = this.lang()) => TH.fixCommentsPrompt({ pr: this.pr, comments, file: this.repliesFile(), lang, login: shared("gh.login"), ...sub }),
+    return { comments, items: comments.map((c) => ({ kind: "comment", id: c.id })), labels: comments.map(said), foreign: TH.hasForeign(comments, this.hostLogin()),
+      prompt: (sub, lang = this.lang()) => TH.fixCommentsPrompt({ pr: this.pr, comments, file: this.repliesFile(), lang, login: this.hostLogin(), ...sub }),
       sent: (cx, how) => {
         const key = this.threadKey(), pending = TH.withIds(this.comments).filter((c) => ids.includes(c.id)), had = new Set(this.threads().map((t) => t.id));
         if (pending.length) { this.comments = TH.withIds(this.comments).filter((c) => !ids.includes(c.id)); this.persist(cx); }

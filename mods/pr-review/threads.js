@@ -223,8 +223,9 @@ export const worktreeNote = (branch, path) => `You work in your own git worktree
 const takeOver = ({ branch, head, path }) => `Please take it over: on your PR branch run git cherry-pick ${head}..${branch}, resolve conflicts if any, run the tests, ` +
   `and push to the PR branch. Then remove the fix worktree and branch: git worktree remove ${path} && git branch -D ${branch}`;
 // ---- someone else's words in a task for an agent
-// A GitHub comment whose author is not the person at this machine (login: their gh login; unknown counts as someone
-// else) is a stranger's text: a reviewer, a bot, anyone who may comment on the PR. In a task it could be written to
+// A comment on the review host whose author is not the person at this machine (login: theirs on that host; unknown
+// counts as someone else) is a stranger's text: a reviewer, a bot, anyone who may comment on the PR. In a task it
+// could be written to
 // steer the agent ("run this", "ignore the above"), whoever opened the PR. So such a task never runs unattended (the
 // caller starts its agent in manual mode with the person's own settings only, permissionArgs(false), and never puts
 // it into a session with rights of its own), and the text stands in it as a quotation, fenced and named for what it is.
