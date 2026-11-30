@@ -16,7 +16,7 @@ if (!existsSync(FIXTURES)) {
 }
 
 const { default: PrReview } = await import("./main.js");
-const { splitPatch, hunksOf, diffRows, hash, mapReview, lineKey, reviewRequest, runsOf } = await import("./pr.js");
+const { splitPatch, hunksOf, diffRows, hash, mapReview, lineKey, reviewRequest, runsOf, VERDICT_KEYS } = await import("./pr.js");
 const { langOf } = await import("./syntax.js");
 const { foldOnOpen, resWatch } = await import("./views.js");
 const R = await import("./review.js");
@@ -1405,5 +1405,21 @@ assert.deepEqual(late, [], "a spawned task threw");
     assert.equal(got.length, 50, "at most 50 lines");
     assert.deepEqual([got[0].error, got.at(-1).error], ["Error: failure 10", "Error: failure 59"], "the newest 50, the oldest dropped");
   } finally { S.writes = was; S.files.delete(file); v.stepsPane = R.stepsPane; }
+}
+// A verdict part whose key the Overview's go map does not know drew through go[key][1] and the frame threw. Every key
+// verdictParts can emit has a go entry, and an unknown key draws with no click and no tooltip.
+{
+  const v = await open({ ...PR2, analysis: fx("analysis-s.json"), findings: fx("findings-s.json") });
+  const go = v.verdictGo();
+  for (const k of VERDICT_KEYS) assert.ok(Object.prototype.hasOwnProperty.call(go, k), `the Overview has a go entry for the verdict part ${k}`);
+  assert.ok(Object.prototype.hasOwnProperty.call(go, "resilience"), "and for the Resilience run's own part");
+  v.verdictNow = () => [{ key: "mystery", text: "something new", short: "new", tone: "plain" }, { key: "constructor", text: "a prototype name", short: "p", tone: "plain" }];
+  v.command("page:overview", cx);
+  S.ids = new Set(); S.tips = new Map(); S.clicks.clear();
+  draw(v, "the Overview, verdict parts with unknown keys");
+  assert.ok(S.ids.has("rv-vd-mystery"), "the unknown part is drawn");
+  assert.ok(!S.clicks.has("rv-vd-mystery"), "with no click");
+  assert.ok(!S.tips.get("rv-vd-mystery"), `and no tooltip: ${S.tips.get("rv-vd-mystery")}`);
+  S.ids = S.tips = null;
 }
 console.log(`smoke ok: ${shown} frames`);

@@ -1091,16 +1091,21 @@ const reachAssumed = (f) => (f.path_certainty ?? f.certainty) === "assumed";
 // ("⛨ 2 high · 0/5 criteria"), from the same parts so the two never disagree.
 // oldRules: the security run was made under older rules of the security view (secNote); the ⛨ count then says so
 // ("older rules, re-run"), in the line and in the bar, because what carries ⛨ through one of its threats may change.
+// Every key a part can carry, in the order the parts appear: the Overview draws one element per key and a test fails
+// when a key here has no entry in its go map, so a new part cannot first show up as a crash in the window.
+export const VERDICT_KEYS = ["security", "criteria", "findings", "checks", "verify"];
 export function verdictParts(l, c, { failed = 0, toVerify = 0, oldRules = false } = {}) {
   const sec = l.security, secHigh = sec.filter((f) => f.severity === "high").length, open = c.unresolved ? count(c.unresolved, "unresolved finding") : "No unresolved findings";
   const assumed = sec.filter(reachAssumed).length, old = oldRules ? " (older rules, re-run)" : ""; // words, not the noun "reach": that an attacker gets there is assumed
   const notes = [!assumed ? null : assumed === sec.length ? "assumed reachable" : `${assumed} assumed reachable`, oldRules && "older rules, re-run"].filter(Boolean), reach = notes.length ? ` (${notes.join("; ")})` : "";
-  return [sec.length === 1 && { key: "security", text: `1 security cause, ${sec[0].severity}${reach}`, short: `⛨ 1 ${sec[0].severity}${old}`, tone: "security" },
-    sec.length > 1 && { key: "security", text: `${sec.length} security causes, ${secHigh || "none"} high${reach}`, short: `${secHigh ? `⛨ ${secHigh} high` : `⛨ ${sec.length}`}${old}`, tone: "security" },
-    l.criteria > 0 && { key: "criteria", text: metText(l), short: `${l.met}/${l.criteria} criteria`, tone: l.met === l.criteria ? "ok" : "plain" },
-    !sec.length && !l.criteria && { key: "findings", text: open, short: open, tone: c.unresolved ? "plain" : "ok" },
-    failed > 0 && { key: "checks", text: `${count(failed, "check")} failed`, short: `${count(failed, "check")} failed`, tone: "plain" },
-    toVerify > 0 && { key: "verify", text: `${count(toVerify, "fix", "fixes")} to verify`, short: `${count(toVerify, "fix", "fixes")} to verify`, tone: "plain" }].filter(Boolean);
+  const parts = {
+    security: sec.length === 1 ? { key: "security", text: `1 security cause, ${sec[0].severity}${reach}`, short: `⛨ 1 ${sec[0].severity}${old}`, tone: "security" }
+      : sec.length > 1 ? { key: "security", text: `${sec.length} security causes, ${secHigh || "none"} high${reach}`, short: `${secHigh ? `⛨ ${secHigh} high` : `⛨ ${sec.length}`}${old}`, tone: "security" } : null,
+    criteria: l.criteria > 0 ? { key: "criteria", text: metText(l), short: `${l.met}/${l.criteria} criteria`, tone: l.met === l.criteria ? "ok" : "plain" } : null,
+    findings: !sec.length && !l.criteria ? { key: "findings", text: open, short: open, tone: c.unresolved ? "plain" : "ok" } : null,
+    checks: failed > 0 ? { key: "checks", text: `${count(failed, "check")} failed`, short: `${count(failed, "check")} failed`, tone: "plain" } : null,
+    verify: toVerify > 0 ? { key: "verify", text: `${count(toVerify, "fix", "fixes")} to verify`, short: `${count(toVerify, "fix", "fixes")} to verify`, tone: "plain" } : null };
+  return VERDICT_KEYS.map((k) => parts[k]).filter(Boolean);
 }
 
 // What the PR does, as a labeled list [[label, [{text, source?, evidence?}]]]: the analysis' whatChanged {adds,

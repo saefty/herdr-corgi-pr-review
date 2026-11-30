@@ -525,7 +525,7 @@ console.log("ok");
 
 {
   // The Overview: the task check as one list, the verdict line, the copied review state, a stacked PR.
-  const { taskList, taskHead, verdictParts, reviewState, certaintyLine, severityTip, componentLine, mergeBlockers, triageOf, doesList, checkGroups, costLine } = await import("./pr.js");
+  const { taskList, taskHead, verdictParts, VERDICT_KEYS, reviewState, certaintyLine, severityTip, componentLine, mergeBlockers, triageOf, doesList, checkGroups, costLine } = await import("./pr.js");
   const f = (id, severity, extra = {}) => ({ id, ids: [id], severity, title: `T ${id}`, file: "a.py", line: 3, security: false, criteria: [], preconditions: [], certainty: null, impact: null, ...extra });
   const asks = [{ id: "c1", text: "one", state: "broken", why: "w1", acceptance: true, findings: ["f1"] }, { id: "c2", text: "two", state: "partly", why: "w2", acceptance: true, findings: [] },
     { id: "c3", text: "three", state: "met", why: "", acceptance: false, findings: [] }, { id: "x1", text: "more", state: "extra", why: "", acceptance: false, findings: [] }];
@@ -556,6 +556,14 @@ console.log("ok");
   assert.equal(verdictParts(taskList(asks, [f("a", "high", { security: true }), f("b", "low", { security: true }), f("c", "low", { security: true })], [], statusOf), {})[0].short, "⛨ 1 high");
   assert.equal(verdictParts(taskList([], [f("a", "low", { security: true }), f("b", "low", { security: true })], [], statusOf), {})[0].short, "⛨ 2");
   assert.deepEqual(verdictParts(list, counts, { failed: 1, toVerify: 2 }).slice(2).map((p) => [p.key, p.text, p.tone]), [["checks", "1 check failed", "plain"], ["verify", "2 fixes to verify", "plain"]]);
+  // VERDICT_KEYS is every key these inputs can emit: the Overview's go map is checked against it (test_smoke), and a
+  // new part must add its key here, so a part without an Overview entry fails in CI instead of in the window.
+  const keysOf = new Set();
+  for (const sec of [0, 1, 2]) for (const crit of [0, 1]) for (const unresolved of [0, 1]) for (const failed of [0, 1]) for (const toVerify of [0, 1]) {
+    const live = [...(sec === 0 ? [] : sec === 1 ? [f("s1", "high", { security: true })] : [f("s1", "high", { security: true }), f("s2", "low", { security: true })]), ...(unresolved ? [f("o1", "low")] : [])];
+    for (const p of verdictParts(taskList(crit ? [asks[2]] : [], live, [], statusOf), { unresolved: unresolved ? 1 : 0, security: sec }, { failed, toVerify })) keysOf.add(p.key);
+  }
+  assert.deepEqual([...keysOf].sort(), [...VERDICT_KEYS].sort(), "VERDICT_KEYS is every key verdictParts can emit");
   assert.equal(certaintyLine(all[0]), "Assumed, not checked · only if no token set and no authorizer");
   assert.equal(certaintyLine(f("x", "low", { certainty: "derived" })), "Derived from the code");
   assert.deepEqual([["The caller passes auth"], ["SQS redelivery"]].map((preconditions) => certaintyLine(f("x", "low", { preconditions }))), ["only if the caller passes auth", "only if SQS redelivery"]);
