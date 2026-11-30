@@ -684,3 +684,37 @@ console.log("panel ok");
   v.prSel = { url: "https://gitlab.com/g/p/-/merge_requests/7" };
   assert.ok(v.composeButtons().some((b) => b.label === "Post now to GitLab" || b[0] === "Post now to GitLab"), "a merge request: Post now to GitLab");
 }
+
+// ---- Power Tools' File Editor: once its manifest is in the home it is offered first for a file (not for a folder),
+// and a click asks it through its shared request file-editor.open, starting no process; back from the review layout
+// first, its pane focused or split in. Without the manifest nothing changes.
+{
+  const EV = await import("./editor-view.js");
+  const procs = [], target = { root: "/co/fe", file: "src/a.ts", line: 7 };
+  S.exec = async (cmd, args = []) => { procs.push([cmd, ...args]); return { code: 0, stdout: "", stderr: "" }; };
+  S.files.set("/Applications/Visual Studio Code.app/Contents/Info.plist", "<plist/>");
+  for (const k of ["editor.choice", "file-editor.open", "review.layout", "review.back"]) Map.prototype.set.call(S.store, k, null);
+  S.files.delete("/h/pr-review.config.json"); S.files.delete("/h/editor.dry-run"); S.files.delete("/h/mods/file-editor/mod.json");
+  EV.forgetEditors(); EV.editorFor(target, cx); await flush(); await settle();
+  assert.equal(EV.editorFor(target, cx)?.id, "vscode", "without File Editor: as before");
+  S.files.set("/h/mods/file-editor/mod.json", "{}");
+  EV.forgetEditors(); EV.editorFor(target, cx); await flush(); await settle();
+  assert.deepEqual([EV.editorFor(target, cx)?.id, EV.editorFor({ root: "/co/fe" }, cx)?.id], ["herdr", "vscode"], "File Editor first for a file; a folder keeps its editor");
+  assert.match(EV.editorMenu(target, "t")[0][0], /File Editor/, "first in the menu");
+  S.focused = { space: "s1", tab: "t1" }; S.panes = []; S.runs = []; procs.length = 0;
+  Map.prototype.set.call(S.store, "layout", "review");
+  assert.equal(await EV.openIn(target), null);
+  const req = S.store.get("file-editor.open");
+  assert.deepEqual([req.tab, req.path, req.on, req.select], ["t1", "/co/fe/src/a.ts", null, { line: 7, start: 0, end: 0 }]);
+  assert.deepEqual(S.runs.map((r) => r[0]), ["layout.switch", "pane.split"], "back to the tabs, then the editor split in");
+  assert.deepEqual(S.runs[1][1], { direction: "right", mod: "file-editor", props: { tab: "t1" } });
+  assert.deepEqual(procs.filter((p) => p[0] !== "python3"), [], "no process");
+  S.panes = [{ pane: "p9", tab: "t1", mod: "file-editor" }]; S.runs = []; Map.prototype.set.call(S.store, "layout", "main");
+  await EV.openIn(target);
+  assert.deepEqual(S.runs, [["pane.focus", { pane: "p9" }]], "the tab's editor is focused");
+  S.files.set("/h/editor.dry-run", ""); S.runs = []; Map.prototype.set.call(S.store, "file-editor.open", null);
+  await EV.openIn(target);
+  assert.deepEqual([S.runs, S.store.get("file-editor.open"), EV.dryOpened().at(-1).argv], [[], null, ["file-editor.open", "/co/fe/src/a.ts:7"]], "a dry run asks nothing");
+  S.files.delete("/h/editor.dry-run"); S.files.delete("/h/mods/file-editor/mod.json"); EV.forgetEditors(); S.focused = null; S.panes = [];
+  console.log("ok File Editor");
+}
