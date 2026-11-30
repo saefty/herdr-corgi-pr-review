@@ -382,8 +382,11 @@ usage ledger of every LLM call; `dryRun` makes "Submit review" write the payload
 whose name says nothing, such as a self-hosted GitLab at `git.example.org`; `github.com`, `gitlab.com` and `gitlab.*`
 remotes are known without it.
 `harness` runs your own AI CLI instead of Claude Code, with
-`{model}` and `{prompt}` filled in, and `harness.modelList` names the models the pickers offer (an entry may carry
+`{model}` filled in and the prompt on its stdin, and `harness.modelList` names the models the pickers offer (an entry may carry
 `"price": [input, output]` per million tokens); `mods/pr-review/PROVIDERS.md` has the details.
+A harness runs without the limits a Claude Code run has: no read-only tool list, no network block and no
+cost cap. The reviewers, the analysis and fix verification then read, write and reach whatever your harness
+allows, in the PR's checkout. Use one whose own settings keep it read-only if you review code you don't trust.
 
 ### Where checkouts go
 

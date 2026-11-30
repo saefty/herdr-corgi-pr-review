@@ -4,9 +4,9 @@ import subprocess
 import llm
 import models
 
-# ---- the harness command: {model} and {prompt} are filled in, and the prompt is appended when it has no {prompt}
-assert llm.harness_argv(["h", "run", "--model", "{model}"], "a/x", "P") == ["h", "run", "--model", "a/x", "P"]
-assert llm.harness_argv(["h", "{prompt}"], "a/x", "P") == ["h", "P"]
+# ---- the harness command: {model} is filled in, a {model} with no model leaves no argument; the prompt is not in it
+assert llm.harness_argv(["h", "run", "--model", "{model}"], "a/x") == ["h", "run", "--model", "a/x"]
+assert llm.harness_argv(["h", "{model}"], "") == ["h"]
 
 # ---- the answer: the object itself, a Claude-style {answer}, or one inside a fence or a sentence
 assert llm.json_in('{"a": 1}') == {"a": 1}
@@ -19,9 +19,13 @@ assert llm.json_in("no json here") is None
 calls = []
 
 
+stdins = []
+
+
 def fake(stdout, code=0, stderr=""):
     def run(args, **kw):
         calls.append(args)
+        stdins.append(kw.get("input"))
         return subprocess.CompletedProcess(args, code, stdout, stderr)
     return run
 
@@ -43,8 +47,8 @@ llm.config = lambda: {"harness": {"command": ["myharness", "run", "--model", "{m
 llm.subprocess.run = fake('{"answer": {"files": 3}}')
 got = llm.claude("Review analysis", "prompt", context={"id": "default", "env": None}, model="a/x", schema={"type": "object"})
 assert got == {"files": 3}, got
-assert calls[-1][:4] == ["myharness", "run", "--model", "a/x"], calls[-1]
-assert calls[-1][-1].startswith("prompt") and "schema" in calls[-1][-1], "the schema is asked for in the prompt"
+assert calls[-1] == ["myharness", "run", "--model", "a/x"], calls[-1]
+assert stdins[-1].startswith("prompt") and "schema" in stdins[-1], "the schema is asked for in the prompt, on stdin"
 
 meta = {}
 llm.subprocess.run = fake('{"answer": {}}')
@@ -88,7 +92,7 @@ assert [m["value"] for m in models.harness_list()] == ["g/one", "g/three"]
 print("ok")
 
 # A harness may be given more time than a CLI call: the run's timeout comes from harness.timeout.
-llm.config = lambda: {"harness": {"command": ["h", "{prompt}"], "timeout": 42}}
+llm.config = lambda: {"harness": {"command": ["h"], "timeout": 42}}
 seen = {}
 
 
@@ -98,7 +102,7 @@ def timed(args, **kw):
 llm.subprocess.run = timed
 assert llm.run_harness("Review analysis", "p", schema={}) == {"a": 1}
 assert seen["timeout"] == 42, seen
-llm.config = lambda: {"harness": {"command": ["h", "{prompt}"]}}
+llm.config = lambda: {"harness": {"command": ["h"]}}
 llm.run_harness("Review analysis", "p", schema={}, timeout=180)
 assert seen["timeout"] == 180, seen
 print("timeout ok")
@@ -110,3 +114,22 @@ assert reviewers.feature("claude") == "Claude code review" and reviewers.feature
 llm.config = lambda: {"harness": {"command": ["h"]}}
 assert reviewers.feature("claude") == "Code review"
 print("feature names ok")
+
+# The prompt goes on stdin, never into argv: `ps` shows argv to every user, and a long diff passes ARG_MAX.
+seen.clear()
+
+
+def stdin_run(args, **kw):
+    seen.update(args=args, input=kw.get("input"))
+    return subprocess.CompletedProcess(args, 0, '{"a": 1}', "")
+llm.subprocess.run = stdin_run
+llm.config = lambda: {"harness": {"command": ["h", "run", "--model", "{model}"]}}
+llm.run_harness("Review analysis", "SECRET DIFF", model="a/x", schema={})
+assert seen["args"] == ["h", "run", "--model", "a/x"] and "SECRET DIFF" in seen["input"], seen
+llm.config = lambda: {"harness": {"command": ["h", "{prompt}"]}}
+try:
+    llm.run_harness("Review analysis", "p", schema={})
+    raise AssertionError("a {prompt} in the command must be refused")
+except llm.RunFailed as e:
+    assert "stdin" in str(e), e
+print("stdin ok")

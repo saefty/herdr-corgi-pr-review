@@ -123,6 +123,10 @@ All keys optional.
   its first argument, and counts it as the AI program, so `claude` need not be installed when it is set. The calls
   that run it are not wired yet.
 
+A harness runs without the limits a Claude Code run has: no read-only tool list, no network block and no
+cost cap. The reviewers, the analysis and fix verification then read, write and reach whatever your harness
+allows, in the PR's checkout. Use one whose own settings keep it read-only if you review code you don't trust.
+
 Feature names in the ledger: `Review analysis`, `Review analysis (since last review)`, `Claude code review` (`Code review` when a harness runs it),
 `Security review`, `Codex review`, `PR triage`, `PR fix verification`.
 

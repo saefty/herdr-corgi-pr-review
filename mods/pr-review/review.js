@@ -234,7 +234,7 @@ const openCodexMenu = () => { const cur = shared("review.codexModel") || ""; ret
 const reviewsPop = () => { const cx = hasTool("codex"); return { width: 500, height: 28 + 60 * (reviewersNow().length + 1) + (cx && codexChoices().length ? 36 : 0) + (cx ? 152 : 60) }; };
 export function renderReviews() {
   const t = theme(), runs = runsOf(shared("review.reviewers") ?? {}), meta = shared("review.meta") ?? {}, pr = shared("review.target"), mine = meta.url === pr?.url;
-  const total = mine ? meta.findings?.total ?? 0 : 0, a = mine ? meta.shown : null, harness = harnessChoices().length > 0, cap = harness ? null : REVIEW_CAP[tierOf(model())];
+  const total = mine ? meta.findings?.total ?? 0 : 0, a = mine ? meta.shown : null, harness = harnessSet(), cap = harness ? null : REVIEW_CAP[tierOf(model())];
   const row = (k, label, c, line, bad, right) => h_flex().id(`rv-rr-${k}`).gap(10).px(8).py(6).rounded(7).items_center()
     .child(div().w(8).h(8).flex_none().rounded_full().bg(t[c]))
     .child(v_flex().flex_1().min_w(0).child(div().font_semibold().child(label)).child(div().text_size(TYPE.small).line_height(1.4).whitespace_normal().text_color(bad ? t.ansi1 : t.muted).child(line)))
@@ -250,13 +250,14 @@ export function renderReviews() {
         + (k === "codex" ? (done ? " · Codex does not report its price" : "") : !r?.state ? (harness ? " · the harness sets its budget" : ` · capped at $${cap}`) : "") + (k === "security" && mine && meta.securityOffer ? `. ${meta.securityOffer}` : "");
       return row(k, label, c, line, r?.state === "failed", r?.state === "running" ? div().flex_none().child(SPIN[0]).frames(SPIN, 90)
         : pill(`rv-rrun-${k}`, t, runLabel(r, k === "codex" || !mine ? null : meta.prices?.[k] ?? null, "", true), () => { run(`pr-review.reviewer:${k}`); closeOverlay(props().overlay); }).flex_none()
-          .tooltip(k === "codex" ? `Run the codex CLI on the PR head, with its own login; its price is not reported. ${TH.CODEX_MAY} On someone else's PR in Restricted Mode it asks once first.` : `One read-only review of the PR head with ${modelLabel(model())}, ${harness ? "and the harness command's own budget applies" : `capped at $${cap}`}`));
+          .tooltip(k === "codex" ? `Run the codex CLI on the PR head, with its own login; its price is not reported. ${TH.CODEX_MAY} On someone else's PR in Restricted Mode it asks once first.` : harness ? `One review of the PR head with ${modelLabel(model())} through your harness command. It runs without the read-only, no-network and budget limits a Claude Code run has: your harness decides what it may read, write and reach.` : `One read-only review of the PR head with ${modelLabel(model())}, capped at $${cap}`));
     }))
     .when(hasTool("codex") && codexChoices().length > 0, (e) => e.child(h_flex().px(8).gap(8).items_center()
       .child(div().text_size(TYPE.small).text_color(t.muted).child("Codex review model"))
       .child(pill("rv-cxm", t, `${cur.label} ▾`, () => openCodexMenu()).tooltip(cur.description || "The model in Codex's own settings"))))
     .child(div().px(8).pt(4).text_size(TYPE.small).line_height(1.45).whitespace_normal().text_color(t.muted)
-      .child(`${harness ? "Reviews" : "Claude reviews"}: ${harness ? modelLabel(model()) : accountOf(pr ? prCtx(pr) : C.defaultOf(ctxDoc()))}. ${harness ? "They" : "They"} read the PR head in a checkout, read-only, and send the diff and the files they open to the ${harness ? "harness" : "provider"}.`
+      .child(harness ? `Reviews: ${modelLabel(model())}, through your harness command. They run without the read-only, no-network and budget limits of a Claude Code run; the harness decides what they may read, write and reach, and where the diff goes.`
+        : `Claude reviews: ${accountOf(pr ? prCtx(pr) : C.defaultOf(ctxDoc()))}. They read the PR head in a checkout, read-only, and send the diff and the files they open to the provider.`
         + (hasTool("codex") ? ` Codex review: the codex CLI with its own login. It is a second provider (OpenAI) and gets the same checkout. ${TH.CODEX_MAY}` : "")));
 }
 
@@ -5199,7 +5200,7 @@ export const ReviewMode = {
     return h_flex().id(`rv-offer-${kind}`).w_full().min_w(0).gap(8).items_center().flex_wrap().text_size(TYPE.body)
       .child(div().w_full().min_w(0).whitespace_normal().child(r.chosen && r.chosen !== r.tier ? `${NAME[kind]}: ${label(tier)}, your choice; ${label(r.tier)} is recommended because ${r.why}.` : `${NAME[kind]}: ${label(tier)} recommended because ${r.why}.`))
       .child(pill(`rv-offer-run-${kind}`, t, runLabel(last, this.runPrice(kind, tier), last?.at ? ago(last.at) : ""), (_e, cx) => { this.offerMenu = null; START[kind](tier, cx); }, false, t.foreground)
-        .tooltip(`${last?.state === "done" ? "The same run again, paid again: " : ""}one ${label(tier)} call, read-only on the PR head; ${REVIEW_CAP[tier] ? `it stops at $${REVIEW_CAP[tier]}` : "the harness command's own budget applies"}`))
+        .tooltip(`${last?.state === "done" ? "The same run again, paid again: " : ""}${harnessSet() ? `one ${label(tier)} call through your harness command. It runs without the read-only, no-network and budget limits a Claude Code run has: your harness decides what it may read, write and reach.` : `one ${label(tier)} call, read-only on the PR head; it stops at $${REVIEW_CAP[tier]}`}`))
       .child(pill(`rv-offer-ch-${kind}`, t, menu ? "Change model ▴" : "Change model ▾", (_e, cx) => { this.offerMenu = menu ? null : kind; cx.notify(); }).tooltip("A class up or down for this run; Haiku is not offered for code"))
       .when(menu, (e) => e.children(choices.map((c, i) => pill(`rv-offer-${c.id ?? i}-${kind}`, t, `${c.label} (${this.runPrice(kind, c.value)})${h.length ? (c.value === tier ? " · chosen" : "") : (c.value === r.tier ? " · recommended" : "")}`, (_e, cx) => choose(c.value, cx)).tooltip(c.tip))));
   },

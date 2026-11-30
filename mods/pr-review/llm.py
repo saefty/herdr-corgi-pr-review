@@ -39,18 +39,16 @@ def quote(text, n=200):
 
 
 def harness():
-    """The harness command from pr-review.config.json (harness.command), or None: argv with {model} and {prompt}
-    placeholders; the prompt is appended when the command has no {prompt}."""
+    """The harness command from pr-review.config.json (harness.command), or None: argv with a {model} placeholder.
+    The prompt goes on its stdin, never on the command line (other users' `ps` would show it, and a long diff would
+    pass the system's argument limit)."""
     cmd = (config().get("harness") or {}).get("command")
     return [str(x) for x in cmd] if isinstance(cmd, list) and cmd else None
 
 
-def harness_argv(cmd, model, prompt):
-    """The command with {model} and {prompt} filled in; a {model} with no model chosen leaves no argument."""
-    args = [a.replace("{model}", model or "").replace("{prompt}", prompt) for a in cmd]
-    if not any("{prompt}" in a for a in cmd):
-        args.append(prompt)
-    return [a for a in args if a != ""]
+def harness_argv(cmd, model):
+    """The command with {model} filled in; a {model} with no model chosen leaves no argument."""
+    return [a for a in (a.replace("{model}", model or "") for a in cmd) if a != ""]
 
 
 def json_in(text):
@@ -81,6 +79,9 @@ def run_harness(feature, prompt, *, context=None, model="", schema=None, system=
     cmd = harness()
     if not cmd:
         raise RunFailed(feature, "No harness is configured: set harness.command in pr-review.config.json.", "harness", {})
+    if any("{prompt}" in a for a in cmd):
+        raise RunFailed(feature, "harness.command must not contain {prompt}: the prompt goes to the command on stdin.",
+                        "harness", {})
     if any("{model}" in a for a in cmd) and not model:
         raise RunFailed(feature, "Choose a model for the harness: its command needs one (harness.command has {model}).",
                         "model", {})
@@ -91,7 +92,7 @@ def run_harness(feature, prompt, *, context=None, model="", schema=None, system=
     alive = int((config().get("harness") or {}).get("timeout") or timeout)
     started = time.monotonic()
     try:
-        out = subprocess.run(harness_argv(cmd, model, text), capture_output=True, text=True, timeout=alive,
+        out = subprocess.run(harness_argv(cmd, model), input=text, capture_output=True, text=True, timeout=alive,
                              env=env_for(context), cwd=str(cwd or APP))
     except subprocess.TimeoutExpired:
         raise RunFailed(feature, f"The harness run did not answer within {alive} s. Try again.", "timeout", {}) from None
