@@ -99,6 +99,7 @@ All keys optional.
   "globalRules": "PR titles follow Conventional Commits: `type(scope): subject`.",
   "ledger": "~/.local/share/llm-usage",
   "sessionTitles": "~/path/to/titles.json",
+  "host": "gitlab",
   "harness": { "command": ["opencode", "run"] }
 }
 ```
@@ -113,6 +114,8 @@ All keys optional.
 - `ledger`: a folder for a usage ledger. Each LLM call appends one line to `usage-YYYY-MM.jsonl` there:
   `{at, feature, account (the context id), model, cost, tokens, ms, ok, tool}`. The newest 24 months are kept.
   Unset: no ledger.
+- `host`: `"github"` or `"gitlab"`, for a remote whose name says nothing (a self-hosted GitLab). Known names
+  (`github.com`, `gitlab.com`, `gitlab.*`) keep their host.
 - `sessionTitles`: a JSON file `{<Claude session id>: {title}}` with better titles for the "Mine" list.
 - `harness`: your own review CLI, as the program and its fixed arguments. Setup lists it as `harness`, finds it by
   its first argument, and counts it as the AI program, so `claude` need not be installed when it is set. The calls
@@ -126,8 +129,9 @@ Feature names in the ledger: `Review analysis`, `Review analysis (since last rev
 Setup (PRs ▾ → Setup) checks each one and offers the install command; nothing is installed without you pressing
 Enter in the terminal it opens.
 
-- Required: `git` (2.46 or later for the push lock where a remote has a push URL of its own), `gh` (logged in),
-  `claude` (logged in), `python3`.
+- Required: `git` (2.46 or later for the push lock where a remote has a push URL of its own), `gh` or `glab`
+  (logged in; Setup names the group "gh or glab" and blocks only when neither is usable), `claude` (logged in),
+  `python3`.
 - Optional: `codex` (the Codex reviewer is offered only when it is on PATH; it needs a Codex with permission
   profiles), `bwrap` on Linux (the sandbox for probes; macOS has `sandbox-exec` built in), `acli` (the Jira ticket
   a PR names).
