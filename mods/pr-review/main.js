@@ -24,7 +24,7 @@ import { hostOfLink, parseRemote, hostWord } from "./host.js";
 import * as C from "./context.js";
 import { tabArgs } from "./threads.js"; // a new Claude tab with the PR's text: no MCP servers
 import { loadDiff, saveDiff } from "./diffcache.js";
-import { setupBanner, renderSetup, loadSetup, runSetup, openUrl, readConfig } from "./setup-view.js";
+import { setupBanner, renderSetup, loadSetup, runSetup, openUrl, readConfig, hasTool } from "./setup-view.js";
 import { chip, PRIORITY_TIP, layoutPump } from "./stack.js";
 import { panelState, bodyTab, DONE_DAYS, diffTooLarge, filesToDiff, isOpenPr, byState, listRows, riskSignal, progressText, pendingText, rowMarks, mineGroups, progressRows, removedText, withPick, openSig, panelShown, byRef, fileRisk, leftNow, wrapCode, codeCols, sliceSpans, markLabel, textW, panelButtons, panelHit, panelPress, PANEL_EDGE, spaceFolders, headBranch, spaceBranches, eachRepo, branchPrQuery, branchPrs, spaceOrder, focusedPr, spaceEmpty, worktreePrs } from "./views.js";
 import { keepLast, dragPath, miniRowPx } from "./views.js"; // every cache has a limit; a file head's path to drag; the chip's own row
@@ -923,7 +923,8 @@ export default class PrReview extends View {
   }
 
   // One source's list into this.srcLists[now]: its key in sources.json and how to fetch it; fresh from the file, else
-  // gh (repo: one gh pr list; review: one search; space: one GraphQL call per repo with all its branches).
+  // gh (repo: one gh pr list; review: one search, and mrs.py when glab is there; space: one GraphQL call per repo with
+  // all its branches).
   async loadList(now, cx, { space, stale, force, quiet = false }) {
     const shown = () => { if (!quiet) { this.loadTriage(cx); cx.notify(); } }; // quiet: the look for a default source draws nothing of its own
     const sr = this.spaceSlug, spaceC = spaceCtx(space), gh = async (args) => { const r = await exec("gh", args, { timeout: 60000 }); if (r.code !== 0) throw new Error(r.stderr.trim()); return JSON.parse(r.stdout); };
@@ -948,10 +949,27 @@ export default class PrReview extends View {
         : (await gh(["pr", "list", "-R", sr.slug, "--state", "open", "--limit", "50", "--json", GH_FIELDS])).map((p) => ghTarget(p, { repo: sr.slug, cwd: sr.root, source: now, context: this.contextOfPr(sr.slug, sr.root, spaceC) })));
     } else {
       key = "review";
-      fetch = async () => (await gh(["search", "prs", "--review-requested=@me", "--state", "open", "--limit", "50", "--json", "repository,number,title,author,updatedAt,url,isDraft"])).map((p) => {
-        const repo = p.repository?.nameWithOwner, cwd = sr && sr.slug === repo ? sr.root : null;
-        return ghTarget(p, { repo, cwd, source: now, context: this.contextOfPr(repo, cwd, null) });
-      });
+      const github = () => gh(["search", "prs", "--review-requested=@me", "--state", "open", "--limit", "50", "--json", "repository,number,title,author,updatedAt,url,isDraft"]);
+      const gitlab = async () => {
+        const r = await exec("python3", [`${appHome()}/mods/pr-review/mrs.py`, "reviewer_requests"], { timeout: 60000 }).catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
+        if (r.code !== 0) throw new Error(String(r.stderr ?? "").trim().slice(0, 200) || "mrs.py reviewer_requests failed");
+        return JSON.parse(r.stdout);
+      };
+      // GitHub's review-requested search and, when Setup found glab, GitLab's reviewer requests: one job each, merged by
+      // URL. Without glab only GitHub is asked, as before. One failed job leaves the other rows in view and names its
+      // host once (why); the list only fails when no job answered.
+      const jobs = [["GitHub", github], ...(hasTool("glab") ? [["GitLab", gitlab]] : [])];
+      fetch = async () => {
+        const asked = await Promise.all(jobs.map(async ([host, call]) => { try { return { host, list: await call() }; } catch (e) { return { host, e }; } }));
+        const failed = asked.filter((a) => !a.list);
+        if (failed.length === asked.length) throw failed[0].e;
+        if (failed.length) why = `${failed[0].host} could not be asked: ${String(failed[0].e?.message ?? failed[0].e ?? "").replace(/\s+/g, " ").trim().slice(0, 120) || "no reason given"}.`;
+        const seen = new Set();
+        return asked.flatMap((a) => a.list ?? []).filter((p) => !p?.url || (!seen.has(p.url) && seen.add(p.url))).map((p) => {
+          const repo = p.repository?.nameWithOwner ?? p.repo, cwd = sr && sr.slug === repo ? sr.root : null;
+          return ghTarget(p, { repo, cwd, source: now, context: this.contextOfPr(repo, cwd, null) });
+        });
+      };
     }
     if (!key) { this.srcLists[now] = { key: null, prs: [], why }; return shown(); } // nothing to ask GitHub about here: the list says what to do
     const before = await readTextFile(sourcesFile()).catch(() => null), doc = JSON.parse(before ?? "{}");
@@ -1205,7 +1223,7 @@ export default class PrReview extends View {
     const empty = src === "mine" ? (this.scanning ? "Searching transcripts for PRs…" : this.prs.length ? "No recent PRs from Claude sessions in this repository." : "No PRs from Claude sessions") : !sl || sl.loading ? "Asking GitHub…"
       : src === "space" ? (above ? "Every open PR of this space's branches is in progress above." : sl.why ?? "")
       : src === "repo" && sl?.key === null ? "Open a space on a GitHub repo to list its PRs."
-      : above ? "Every open PR here is in progress above." : src === "repo" ? `No open ${hostWord(this.spaceSlug?.host)}s in this repo${inView}` : `No open review requests${inView}`;
+      : above ? "Every open PR here is in progress above." : src === "repo" ? `No open ${hostWord(this.spaceSlug?.host)}s in this repo${inView}` : sl?.why ?? `No open review requests${inView}`;
     return v_flex().flex_none().p(6)
         .child(h_flex().flex_none().flex_wrap().px(4).py(2).gap(6).items_center()
           .child(h_flex().flex_wrap().gap(2).p(2).rounded(7).border_1().border_color(t.border).children(SOURCES.map(([k, label]) =>
