@@ -227,6 +227,22 @@ whether it can happen today.
   on its line is a one-line note, not counted. States: Unresolved, Fix sent (still unresolved, with agent, branch,
   commit and report), Fixed (after a passed verification), Dismissed. Every view shows the same count.
 - Incremental: "since your last review" view and analysis.
+- Reading keys: `J` / `K` go to the next or previous file from either tab, and `v` marks the file you are in viewed and
+  opens the next one not viewed. They are also commands for `keys.json` (`pr-review.file-next`, `pr-review.file-prev`,
+  `pr-review.viewed-next`) and do nothing while a text field of the review, such as the comment box, has the keyboard.
+- Viewed survives a push: a file's tick is kept by its whole patch (a SHA-256 of it, its blob ids and modes included,
+  only the hunks' line numbers left out). After a push the files whose change is the same keep the tick, the ones that
+  changed lose it. Ticks from before this are kept once and keyed to today's diff.
+- Changed words: in a pair of a removed and an added line, the words that differ get a stronger tint, in the review and
+  in the panel. Lines that share no word, or are very long, are left as they are.
+- Failed CI: a failed check (under "Before merge" on the Overview, or its row in the rules and checks) opens its failed
+  job's step names and the end of its log (at most 160 lines and 32 KiB), read once per run with `gh run view
+  --log-failed` and kept in `pr-data/cache`. `Copy log`, `Open on GitHub ↗` and `Send to agent…`, which sends the log
+  with a short task to the PR's agent through the usual preview; nothing is sent by itself. A GitLab pipeline only
+  opens on GitLab.
+- Hide names: while `names.hidden` is on (Power Tools' Hide Names sets it, Cmd+Shift+H there), the repo, branch,
+  session and author names in the panel and the review's bar are made up, the same real name always the same made-up
+  one. Links, actions and the diff use the real ones.
 - A resizable layers column (drag the divider, double-click for the default width).
 - Model per review (Sonnet or Opus; Haiku only for text: triage and reshaping a reviewer's prose); LLM calls only on click.
 - Restricted Mode for other people's code (see below).
@@ -238,6 +254,8 @@ PR review, [Go to](https://github.com/saefty/herdr-corgi-goto) and the [chat bar
 
 - With **Go to** (⌘⇧P), paste a PR link or type `repo#123` and pick "Review PR"; reviews you started are searchable as "Resume review".
 - With the **chat bar**, Discuss opens the agent's chat bubble so you can follow its answer without leaving the review.
+- With **Power Tools' [File Editor](https://github.com/stefanoginella/herdr-powertools/blob/main/docs/file-editor.md)** installed, "Open in your editor" offers it first for a file: the file opens in Herdr's own editor pane at its line (back from the review layout to your tabs first). Your other editors stay in the ▾ menu, and a folder still opens in them.
+- With **Power Tools' Hide Names**, this panel and the review's bar follow the same switch (`names.hidden`).
 - With **[Worktrees](https://github.com/saefty/herdr-corgi-worktrees)**, each checkout and branch there shows the mark of its PR from the lists this panel already has, and a click on the mark picks that PR here.
 - **Separate setups**, like work and personal: a small mod of your own can give each its accounts, clone folder and environment, and the panel shows each setup's PRs with its own tag.
 
@@ -302,7 +320,9 @@ not where two names of the PR are one name on a disk that ignores case). A build
 (any Gradle script, `pom.xml`, `build.xml`, `Makefile`, `package.json`, `.iml`, `.ipr`, `.code-workspace`, and what
 lies in `.vscode/`, `.idea/` or `.devcontainer/`) is not opened either, and no other build script (`.kts`,
 `.groovy`) goes to IntelliJ IDEA, because an editor can run a project's code when it opens those. More editors: `"editors": [{"id", "name", "folder": [argv…], "file": [argv…]}]` in
-`pr-review.config.json`, with `{dir}`, `{file}` and `{line}`. With `"dryRun": true`, or with a file `editor.dry-run` in the
+`pr-review.config.json`, with `{dir}`, `{file}` and `{line}`. With Power Tools' File Editor installed (its
+`mods/file-editor/mod.json` is read once), "File Editor ↗" comes first for a file: no process, the file goes to the
+editor's shared request `file-editor.open` and its pane is focused or split in beside the focused pane. With `"dryRun": true`, or with a file `editor.dry-run` in the
 Herdr home, no editor is started: the click says what it would have run.
 
 ![Open in your editor: the link in a file's head says "Opening VS Code …" after its click; the demo home makes it a dry run](docs/screenshots/open-in-editor.png)

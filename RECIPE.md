@@ -155,6 +155,14 @@ Explore shows Overview, Layers, Architecture and Files for a topic, without a di
   `claude` tab, with the prompt as its task.
 - Clicking a diff line selects it (shift-click a range); type and Enter adds a comment; `j/k` next/previous
   change, `n/p` file, `c` comment, Esc clears.
+- In the review layout, `J`/`K` go to the next or previous file from either tab and `v` ticks the file you are in as
+  viewed and opens the next one not viewed; `pr-review.file-next`, `pr-review.file-prev` and `pr-review.viewed-next`
+  do the same from `keys.json` and are ignored while a text field of the review has the keyboard.
+- A failed CI check opens its failed job under "Before merge": the failed steps, the end of the log (pr.js failedLog:
+  160 lines, 32 KiB), `Copy log`, `Open on GitHub ↗` and `Send to agent…` (the send preview, never by itself). The log
+  is read once per Actions run (`gh run view <run> --repo <repo> --log-failed`) into `pr-data/cache/cilog-<run>.txt`;
+  `pr-review.ci-log:<check>` is the row's click.
+- In a removed/added line pair the changed words get a stronger tint (pr.js linePairs, wordDiff; syntax.js renderMarked).
 - In the review layout, a click on a line number (or `c` on the selected line) opens the composer there;
   shift-click extends it to a range. One composer at a time; focus goes into it; ⌘↩ adds the comment to the
   pending review, Esc cancels. `Add single comment` posts just that comment now. Pending comments are saved per PR
@@ -260,3 +268,23 @@ references are written `@<path>` and `demo/seed.mjs` turns them into aliases), `
   has its badge and legend row, and a blast radius that says "No security review yet" before one ran.
 - Setup lists every program with its state and "Install in terminal" opens a tab with the command typed in, not
   run.
+
+## Behavior to preserve
+
+- A file's Viewed tick is kept by `fileKey` (pr.js): SHA-256 of its whole patch with only the hunks' `-a,b +c,d`
+  numbers left out. The index line (blob ids), modes, renames and "Binary files … differ" stay in it, so any change to
+  the file drops the tick; a patch over `KEY_MOST` characters gets no key and loses its tick. Never key it by a short
+  hash or by the hunk lines alone. Keys are worked out in `onSource`'s slices, only for the files that were ticked.
+- `keepViewed`: a save without `seenKeys` (from before keys) keeps its ticks once; a save with keys drops a tick that
+  has no key or another one. A path no longer in the diff keeps its tick and key.
+- The changed words are worked out when a row is first drawn and kept per rows array (`wordsOf` in review.js,
+  `panelWords` in main.js: main.js mixes review.js in, so a method of the same name would replace the panel's). A
+  line pair costs at most `WORD_TOKENS`² steps; never compute them for a whole file in a render.
+- A failed log is parsed in the task that read it, not in a render, and nothing reaches an agent without the preview.
+  A PR that is not trusted sends it as untrusted text (`guard`): its log is partly written by the PR's code.
+- File Editor is offered only when `mods/file-editor/mod.json` is in the Herdr home (read once per copy), only for files,
+  and opens through `file-editor.open` `{tab, path, on, at, select}` and `pane.focus` or `pane.split {mod: "file-editor",
+  props: {tab}}`, never a process; the dry run guards it like the other editors. Without it nothing changes.
+- Hide names (`names.hidden`, names.js) changes only what is drawn: the panel's list lines and header, the review bar and
+  the minimized chip. A made-up name is a pure function of kind and real string; `main`, `origin/main` and a branch's
+  prefix stay. Every command, link, key and comparison keeps the real value; the diff, comments and analysis stay real.
