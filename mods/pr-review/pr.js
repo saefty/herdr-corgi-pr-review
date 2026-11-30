@@ -153,19 +153,61 @@ export function hash(text) {
   return h.toString(16).padStart(8, "0");
 }
 
-// A file's "Viewed" mark is kept by its diff: the patch without the hunks' line numbers and the blob ids, so a push
-// that leaves this file's change as it was keeps the mark, and one that changes it drops it.
-export const fileKey = (f) => hash((f?.lines ?? []).filter((l) => !l.startsWith("index ")).map((l) => (l.startsWith("@@") ? l.replace(/^@@[^@]*@@/, "@@") : l)).join("\n"));
-// The marks that still hold for today's diff: {seen: [path], keys: {path: fileKey}}. A mark saved before marks had
-// keys (keys null, or none for that path) is kept and gets today's key; a path that is no longer in the diff keeps its
+// SHA-256 of a text's UTF-8 bytes, hex (FIPS 180-4). Herdr's script runtime has no crypto, and a "Viewed" mark must
+// not be kept by a hash a PR's author could make collide (fileKey).
+const K256 = Array.from({ length: 64 }, (_v, i) => {
+  const primes = []; for (let n = 2; primes.length < 64; n++) if (primes.every((q) => n % q)) primes.push(n);
+  return Math.floor((Math.cbrt(primes[i]) % 1) * 2 ** 32) >>> 0;
+});
+export function sha256(text) {
+  const bytes = [];
+  for (const ch of String(text)) {
+    const c = ch.codePointAt(0);
+    if (c < 0x80) bytes.push(c);
+    else if (c < 0x800) bytes.push(0xc0 | (c >> 6), 0x80 | (c & 63));
+    else if (c < 0x10000) bytes.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+    else bytes.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+  }
+  const bits = bytes.length * 8;
+  bytes.push(0x80);
+  while (bytes.length % 64 !== 56) bytes.push(0);
+  for (let i = 7; i >= 0; i--) bytes.push(Math.floor(bits / 2 ** (8 * i)) & 255);
+  const h = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19], w = new Array(64);
+  const rot = (x, n) => (x >>> n) | (x << (32 - n));
+  for (let o = 0; o < bytes.length; o += 64) {
+    for (let i = 0; i < 16; i++) w[i] = (bytes[o + 4 * i] << 24) | (bytes[o + 4 * i + 1] << 16) | (bytes[o + 4 * i + 2] << 8) | bytes[o + 4 * i + 3];
+    for (let i = 16; i < 64; i++) {
+      const s0 = rot(w[i - 15], 7) ^ rot(w[i - 15], 18) ^ (w[i - 15] >>> 3), s1 = rot(w[i - 2], 17) ^ rot(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+    }
+    let [a, b, c, d, e, f, g, k] = h;
+    for (let i = 0; i < 64; i++) {
+      const t1 = (k + (rot(e, 6) ^ rot(e, 11) ^ rot(e, 25)) + ((e & f) ^ (~e & g)) + K256[i] + w[i]) | 0;
+      const t2 = ((rot(a, 2) ^ rot(a, 13) ^ rot(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+      k = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+    }
+    [a, b, c, d, e, f, g, k].forEach((x, i) => { h[i] = (h[i] + x) | 0; });
+  }
+  return h.map((x) => (x >>> 0).toString(16).padStart(8, "0")).join("");
+}
+
+// A file's "Viewed" mark is kept by its whole patch: its header (the blob ids on the index line, modes, renames,
+// "Binary files … differ") and every hunk line, with only the hunks' line numbers left out (the function after the
+// second @@ stays), so a push that merely moves the change keeps the mark and any other change to the file drops it.
+// SHA-256, so no crafted change keeps another change's key.
+// A patch over KEY_MOST characters gets no key (null): its mark is not kept over a push, rather than hashed in part.
+export const KEY_MOST = 1000000;
+export const fileKey = (f) => (f?.lines ?? []).reduce((n, l) => n + l.length + 1, 0) > KEY_MOST ? null : sha256((f?.lines ?? []).map((l) => (l.startsWith("@@") ? l.replace(/^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/, "@@") : l)).join("\n"));
+// The marks that still hold for today's diff: {seen: [path], keys: {path: fileKey}}. Marks saved before marks had
+// keys (keys null) are kept and get today's key; a mark without a key in a save that has keys is not; a path that is no longer in the diff keeps its
 // mark and key (it shows nowhere; a later push may bring it back unchanged).
-export function keepViewed(seen = [], keys = null, files = []) {
-  const byPath = new Map(files.map((f) => [f.path, f])), out = [], outKeys = {};
+// now: the diff's files, or a Map path → fileKey already worked out (review.js does that file by file, between slices).
+export function keepViewed(seen = [], keys = null, now = []) {
+  const keyOf = now instanceof Map ? now : new Map(now.filter((f) => seen.includes(f.path)).map((f) => [f.path, fileKey(f)])), out = [], outKeys = {};
   for (const p of seen) {
-    const f = byPath.get(p), was = keys?.[p];
-    if (!f) { out.push(p); if (was) outKeys[p] = was; continue; }
-    const now = fileKey(f);
-    if (was && was !== now) continue; // the file's change is another one now: read it again
+    const now = keyOf.get(p), was = keys?.[p];
+    if (!keyOf.has(p)) { out.push(p); if (was) outKeys[p] = was; continue; }
+    if (now === null || (keys && was !== now)) continue; // the file's change is another one now (or too big to tell): read it again
     out.push(p); outKeys[p] = now;
   }
   return { seen: out, keys: outKeys };

@@ -718,10 +718,13 @@ export const ReviewMode = {
     if (!url || !this.patch) return;
     // Herdr stops a script slice after ~50 ms ("interrupted"): a big PR's hunks are made file by file, with a pause
     // (a timer, so a fresh slice) every 12 ms; the same ids and aliases as hunksOf over the whole patch.
-    const patch = this.patch, hunks = [], fileHunks = new Map();
+    const patch = this.patch, hunks = [], fileHunks = new Map(), saved = this.resumeOf(url), keys = new Map();
     this.hunks = null; // until they match this patch (loadAi reuses them)
+    const wasSeen = new Set((await saved).seen ?? []);
+    if (this.patch !== patch) return;
     let t = Date.now();
     for (const f of patch) {
+      if (wasSeen.has(f.path)) keys.set(f.path, fileKey(f)); // a viewed file's key, in the same slices as its hunks
       const hs = hunksOf([f]).map((h, i) => ({ ...h, alias: `h${hunks.length + i + 1}`, rows: diffRows(h.lines) }));
       hunks.push(...hs);
       if (hs.length) fileHunks.set(f.path, hs);
@@ -734,7 +737,7 @@ export const ReviewMode = {
     if (this.patch !== patch) return;
     // A file's mark holds while its diff is the one it was ticked on (pr.js keepViewed): after a push, the files whose
     // change is another one are to be read again.
-    const kept = keepViewed(p.seen ?? [], p.seenKeys ?? null, patch);
+    const kept = keepViewed(p.seen ?? [], p.seenKeys ?? null, keys);
     this.prog = { visited: new Set(p.visited ?? []), checked: p.checked ?? {}, handled: p.handled ?? {}, seen: new Set(kept.seen), keys: kept.keys };
     this.collapsed = new Set([...this.prog.seen, ...foldOnOpen(this.patch)]);
     this.takeResume(url, p);
