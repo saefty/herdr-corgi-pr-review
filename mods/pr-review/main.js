@@ -135,8 +135,9 @@ const wtList = (prs) => ({ at: Date.now(), view: viewKey(), run: [["pr-review.wa
 
 // Herdr says one sentence for a frame that threw ("This view could not be re-rendered; showing the last version that
 // worked") and `herdr-app status` reports files and mods, never frames: the review keeps its own exceptions in
-// pr-data/render-errors.jsonl, one JSON line per distinct failure ({at, url, head, tab, page, step, error, stack}), so
-// the frame that broke names itself later. A log that cannot be written is not a second failure: every step is guarded,
+// pr-data/render-errors.jsonl, one JSON line per distinct failure ({at, url, head, tab, page, step, part, props, error,
+// stack}), so the frame that broke names itself later: part is the copy that drew it (panel for the main copy), props
+// its own props cut to 200 chars. A log that cannot be written is not a second failure: every step is guarded,
 // the newest 50 lines are kept, and a failure that repeats the last line is not written again (a broken frame is drawn
 // on every change, and each one throws).
 const RENDER_LOG = "pr-data/render-errors.jsonl", RENDER_KEEP = 50;
@@ -144,7 +145,7 @@ const parsedLine = (text) => { try { return JSON.parse(text); } catch { return n
 // The same failure: the message and where the frame was drawing. Its stack is not compared (its last frame is the caller's
 // line: in Herdr one place calls every render, so a repeat of a failure is that line again), and the time is not either.
 const sameRenderError = (a, b) => Boolean(a) && a.error === b.error && a.url === b.url && a.head === b.head
-  && a.tab === b.tab && a.page === b.page && a.step === b.step;
+  && a.tab === b.tab && a.page === b.page && a.step === b.step && a.part === b.part;
 async function appendRenderError(line) {
   try {
     const file = `${appHome()}/${RENDER_LOG}`;
@@ -1522,13 +1523,34 @@ export default class PrReview extends View {
   // exception on its way to Herdr is the failure to report, not this.
   recordRenderError(e, cx) {
     try {
+      let propsText = null;
+      try { const json = JSON.stringify(props() ?? null); propsText = json == null ? null : json.slice(0, 200); } catch { /* props that cannot be read are null */ }
       const line = { at: new Date().toISOString(), url: this.prSel?.url ?? null, head: this.worktree?.head ?? this.head ?? null,
-        tab: this.tab ?? null, page: this.page ?? null, step: Number.isInteger(this.cur) ? this.cur : null, error: String(e), stack: e?.stack ?? null };
+        tab: this.tab ?? null, page: this.page ?? null, step: Number.isInteger(this.cur) ? this.cur : null,
+        part: this.part ?? "panel", props: propsText, error: String(e), stack: e?.stack ?? null };
       cx.spawn(() => appendRenderError(line));
     } catch { /* nothing to record it with: Herdr's banner is unchanged */ }
   }
 
+  // Every part's frame is guarded alike: a copy that throws before its own part is drawn (the bar, a popup, the mini,
+  // the panel) records its failure too. The guard is here, not around one branch, so no copy's frame is missed.
   render(cx) {
+    try {
+      return this.drawFrame(cx);
+    } catch (e) {
+      // An exception is not a stopped frame: it is kept (recordRenderError: its own line, since Herdr's banner says
+      // nothing more) and thrown on, so Herdr still shows that banner and the last frame that worked.
+      this.recordRenderError(e, cx);
+      throw e;
+    } finally {
+      // A frame that ended, by a return or an exception, is not the one Herdr stopped: only a frame cut before its
+      // end (not even a finally runs then) leaves drawing set for the next one to see.
+      this.drawing = false;
+    }
+  }
+
+  // ponytail: render's body, unchanged, under a wrapper instead of re-indenting 250 lines into one try.
+  drawFrame(cx) {
     this.stillListening(cx);
     if (this.announces && !shared("goto.handlers.review") && !this.announceQueued) {
       this.announceQueued = true;
@@ -1598,10 +1620,7 @@ export default class PrReview extends View {
       // drawing: still set from the frame before when Herdr stopped that one before its end (not even a finally runs then).
       this.frameCut(Boolean(this.drawing));
       this.drawing = true;
-      // An exception is not a stopped frame: it is kept (recordRenderError: its own line, since Herdr's banner says
-      // nothing more) and thrown on, so Herdr still shows that banner and the last frame that worked.
-      let el;
-      try { el = this.renderReview(cx); } catch (e) { this.recordRenderError(e, cx); throw e; } finally { this.drawing = false; }
+      const el = this.renderReview(cx); // its exception is the whole frame's: render's catch keeps it
       layoutPump(cx); // the pictures laid out in this frame: the search for their better layout after it (stack.js), a timer only when one was
       return el;
     }
