@@ -1228,3 +1228,19 @@ console.log("ok");
   assert.equal(pr.nextUnviewed(paths, null, new Set(["a"])), "b");
   assert.equal(pr.nextUnviewed(paths, "a", new Set(paths)), null);
 }
+
+// A failed check's log: the Actions run and job from its link, the failed steps and the end of the log, capped.
+{
+  assert.deepEqual(pr.actionsJob("https://github.com/acme/bookshelf/actions/runs/4242/job/9001"), { repo: "acme/bookshelf", run: "4242", job: "9001" });
+  assert.equal(pr.actionsJob("https://gitlab.com/g/p/-/pipelines/7"), null);
+  const out = ["test\tRun npm test\t2026-03-09T16:31:00.1234567Z > jest", "lint\tRun eslint\t2026-03-09T16:31:01Z error x", "test\tRun npm test\t2026-03-09T16:31:02Z FAIL reminders.test.ts", ""].join("\n");
+  assert.deepEqual(pr.failedLog(out, "test"), { steps: ["Run npm test"], text: "> jest\nFAIL reminders.test.ts", cut: false });
+  assert.equal(pr.failedLog(out, "renamed").steps.length, 2); // no line names the check: every failed job
+  const long = Array.from({ length: 400 }, (_v, i) => `test\tstep\t2026-03-09T16:31:00Z line ${i}`).join("\n"), l = pr.failedLog(long, "test");
+  assert.equal(l.text.split("\n").length, pr.CI_LINES); assert.equal(l.text.split("\n").at(-1), "line 399"); assert.equal(l.cut, true);
+  const wide = Array.from({ length: 100 }, () => `test\tstep\t${"x".repeat(1000)}`).join("\n");
+  assert.ok(new TextEncoder().encode(pr.failedLog(wide, "test").text).length <= pr.CI_BYTES);
+  const p = pr.ciPrompt({ pr: { number: 7, title: "T" }, check: "test", steps: ["Run npm test"], text: "a ``` b" });
+  assert.ok(p.includes('the CI check "test" failed in the step "Run npm test"')); assert.ok(p.includes("````text\na ``` b\n````"));
+  assert.equal(pr.preMergeChecks({ ctx: { checks: [{ name: "test", bucket: "fail", link: "L" }] } })[0].link, "L");
+}

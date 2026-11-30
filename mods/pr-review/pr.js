@@ -823,9 +823,44 @@ export function preMergeChecks({ title, rules = [], ctx = null }) {
   const out = [];
   if (title) out.push({ name: "Conventional Commit title", ok: CONVENTIONAL.test(title), why: CONVENTIONAL.test(title) ? title : `"${title}" is not type(scope): subject` });
   for (const r of rules) if (r.status !== "n/a") out.push({ name: r.rule, ok: r.status === "pass", why: r.why, where: r.where, rule: true });
-  for (const c of ctx?.checks ?? []) if (c.bucket !== "skipping") out.push({ name: `CI: ${c.name}`, ok: c.bucket === "pass" ? true : c.bucket === "pending" ? null : false, why: c.bucket, ci: true });
+  for (const c of ctx?.checks ?? []) if (c.bucket !== "skipping") out.push({ name: `CI: ${c.name}`, ok: c.bucket === "pass" ? true : c.bucket === "pending" ? null : false, why: c.bucket, ci: true, link: c.link ?? null });
   if (ctx?.mergeable) out.push({ name: "No merge conflicts", ok: ctx.mergeable === "MERGEABLE" ? true : ctx.mergeable === "CONFLICTING" ? false : null, why: ctx.mergeable.toLowerCase() });
   return out;
+}
+
+// ---- a failed CI check's log
+// A GitHub Actions check's link → {repo, run, job}; null for any other link (GitLab, other CI): those only open.
+export function actionsJob(link) {
+  const m = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/actions\/runs\/(\d+)(?:\/job\/(\d+))?/.exec(String(link ?? ""));
+  return m ? { repo: m[1], run: m[2], job: m[3] ?? null } : null;
+}
+export const CI_LINES = 160, CI_BYTES = 32 * 1024;
+// UTF-8 bytes of a text (Herdr's script runtime has no TextEncoder).
+const utf8Len = (s) => { let n = 0; for (const ch of s) { const c = ch.codePointAt(0); n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4; } return n; };
+// `gh run view <run> --log-failed` ("<job>\t<step>\t<time> <text>" per line) for one job: the names of its failed
+// steps and the end of their log, at most CI_LINES lines and CI_BYTES bytes. job: the check's name; when no line
+// names it (a renamed or matrix job), every failed job's lines are taken. {steps, text, cut}.
+export function failedLog(out, job = null) {
+  const rows = String(out ?? "").split("\n").filter((l) => l.trim()).map((l) => {
+    const [j, s = "", ...rest] = l.split("\t");
+    return { job: j, step: s, text: rest.join("\t").replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z ?/, "") };
+  });
+  const mine = job && rows.some((r) => r.job === job) ? rows.filter((r) => r.job === job) : rows;
+  const steps = [...new Set(mine.map((r) => r.step).filter(Boolean))], lines = [];
+  let bytes = 0;
+  for (let i = mine.length - 1; i >= 0 && lines.length < CI_LINES; i--) {
+    const b = utf8Len(mine[i].text) + 1;
+    if (bytes + b > CI_BYTES && lines.length) break;
+    bytes += b; lines.unshift(mine[i].text);
+  }
+  return { steps, text: lines.join("\n"), cut: lines.length < mine.length };
+}
+// What "Send to agent" sends with a failed check's log: where, which step, the log in a fence no log line can close.
+export function ciPrompt({ pr = null, check, steps = [], text = "", url = null }) {
+  const fence = "`".repeat(Math.max(3, ...[...String(text).matchAll(/`+/g)].map((m) => m[0].length + 1)));
+  return [`${pr ? `PR #${pr.number} "${pr.title}"` : "This branch"}: the CI check "${check}" failed${steps.length ? ` in ${steps.length === 1 ? "the step" : "the steps"} ${steps.map((x) => `"${x}"`).join(", ")}` : ""}.${url ? ` Run: ${url}` : ""}`,
+    `The end of its log:\n${fence}text\n${text}\n${fence}`,
+    "Find the cause in this PR's changes and fix it. Say which change caused it before you edit anything; if the failure is not caused by this PR, say so and change nothing."].join("\n\n");
 }
 
 // What stands between the PR and a merge, most severe first: conflicts, failing CI, failed rules, high/critical

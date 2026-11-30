@@ -26,7 +26,7 @@ import { mdParts, mdJoin, mdHead, mdLines, codeStats } from "./markdown.js"; // 
 import { highlightJob, highlightStep, highlightLines, langOf, firstLineOf, colors, renderLine, refAt } from "./syntax.js";
 import { lookup, warm, contents, where, setTrusted } from "./defs.js";
 import { recommendModel, tierSteps } from "./pr.js";
-import { diffRows, hunksOf, selection, uiLine, lineKey, rangeOf, MODELS, tierOf, codeModel, priceOf, reviewRequest, mapReview, suspectComment, stepKey, fileRows, fileTree, atLine, splitPatch, withSecurity, securityStart, fileKey, keepViewed, nextUnviewed } from "./pr.js";
+import { diffRows, hunksOf, selection, uiLine, lineKey, rangeOf, MODELS, tierOf, codeModel, priceOf, reviewRequest, mapReview, suspectComment, stepKey, fileRows, fileTree, atLine, splitPatch, withSecurity, securityStart, fileKey, keepViewed, nextUnviewed, actionsJob, failedLog, ciPrompt } from "./pr.js";
 import { ghTarget, lowValue, markReviewed, sinceBase, verifyCandidates, applyVerification, blastArch, preMergeChecks, mergeBlockers, triageOf } from "./pr.js";
 import { diffLines, inDiff, ghReview, lineThreads, suggestionBlock, buildReview, layoutPlan, specElements, diagramsState, codeOf, isStale } from "./pr.js";
 import { wheelStep, foldOnOpen, allocate, recenter, hsVisible, pastTop } from "./views.js";
@@ -673,6 +673,7 @@ export const ReviewMode = {
     // Reading keys for keys.json: never while a text field of the review has the keyboard (its letters are text).
     else if (name === "file-next" || name === "file-prev") { if (!this.typing) this.fileStep(name === "file-next" ? 1 : -1); }
     else if (name === "viewed-next") { if (!this.typing) this.viewedNext(cx); }
+    else if (name === "ci-log") { const c = this.checksNow().find((x) => x.ci && (x.name === arg || x.name === `CI: ${arg}`)); this.tab = "steps"; this.page = "overview"; this.rulesOpen = true; if (c) { this.ciShow(c, cx, this.ciOpen !== c.name); this.pagePart("main", cx); } } // ci-log:<check>: its row's click
     else if (name === "viewed") { if (this.patch?.some((f) => f.path === arg)) this.toggleSeen(arg, cx); } // viewed:<path>: a click on that file's "Viewed" box
     else if (name === "minimize") minimize();
     // The same as their clicks: "Run review" (the reviewers popup), the composer's "Start a review / Add review
@@ -3395,7 +3396,55 @@ export const ReviewMode = {
     else if (r.kind === "verify") this.tab = "findings";
     else if (r.kind === "overlap" && r.url) this.openRelated({ url: r.url }, cx);
     else if (r.kind === "resilience") { this.page = "res"; this.resOpen = r.path; }
+    else if (r.kind === "ci") { this.page = "overview"; const c = this.checksNow().find((x) => x.ci && x.ok === false); if (c) this.ciShow(c, cx, !this.ciOpen); }
     else { this.page = "overview"; this.rulesOpen = true; }
+  },
+
+  // A failed CI check's log (the Overview's rules and checks): open shows it under its row. A GitHub Actions run's
+  // failed log is read once (gh run view --log-failed) and kept in pr-data/cache/cilog-<run>.txt; any other check
+  // (GitLab, another CI) only opens at its link. Nothing goes anywhere without a click.
+  ciShow(r, cx, open) {
+    this.ciOpen = open ? r.name : null;
+    const job = actionsJob(r.link), logs = (this.ciLogs ??= new Map());
+    if (!open || !job || logs.has(job.run)) return;
+    logs.set(job.run, { busy: true });
+    cx.spawn(async (cx) => {
+      const file = `${cacheDir()}/cilog-${job.run}.txt`;
+      let out = await readTextFile(file).catch(() => null), error = null;
+      if (out === null) {
+        const res = await exec("gh", ["run", "view", job.run, "--repo", job.repo, "--log-failed"], { timeout: 60000 }).catch((e) => ({ code: 1, stderr: String(e) }));
+        if (res.code === 0) { out = res.stdout; await writeTextFile(file, out, null).catch(() => null); }
+        else error = String(res.stderr || "gh run view failed").trim().split("\n")[0].slice(0, 200);
+      }
+      // Parsed here, not in a render: a failed log can be long.
+      const byCheck = {};
+      try { if (out !== null) for (const c of this.checksNow().filter((x) => x.ci && x.ok === false && actionsJob(x.link)?.run === job.run)) byCheck[c.name] = failedLog(out, c.name.replace(/^CI: /, "")); } catch (e) { error = String(e).slice(0, 200); }
+      logs.set(job.run, error ? { error } : { byCheck });
+      cx.notify();
+    });
+  },
+  // Under the "CI check is failing" row of Before merge: the failed check whose log is open, with the others to switch to.
+  ciBlock(t) {
+    const failed = this.checksNow().filter((c) => c.ci && c.ok === false), r = failed.find((c) => c.name === this.ciOpen);
+    if (!r) return div();
+    return v_flex().pl(38).pr(6).pt(4).pb(10).gap(6)
+      .when(failed.length > 1, (e) => e.child(h_flex().flex_wrap().gap(6).children(failed.map((c, k) => pill(`rv-ci-pick-${k}`, t, c.name.replace(/^CI: /, ""), (_e, cx) => { this.ciShow(c, cx, true); cx.notify(); }, c.name === r.name)))))
+      .child(this.ciPanel(t, r));
+  },
+  ciPanel(t, r) {
+    const job = actionsJob(r.link), e = job ? this.ciLogs?.get(job.run) : null, check = r.name.replace(/^CI: /, ""), log = e?.byCheck?.[r.name] ?? null;
+    const host = hostOfLink(this.prSel?.url) === "gitlab" ? "GitLab" : "GitHub", n = log?.text ? log.text.split("\n").length : 0;
+    const say = !job ? `Its log is not read here: open it on ${host}.` : !e || e.busy ? "Reading the failed log…" : e.error ? `Could not read the log: ${e.error}`
+      : !log?.text ? "This run has no failed step log here (it may have expired)." : `${log.steps.length === 1 ? "Failed step" : "Failed steps"}: ${log.steps.join(", ") || "not named"}${log.cut ? ` · the last ${n} lines` : ""}`;
+    return v_flex().id(`rv-ci-${check}`).gap(6)
+      .child(div().text_size(TYPE.small).whitespace_normal().text_color(e?.error ? t.ansi1 : t.muted).child(say))
+      .when(n > 0, (x) => x.child(v_flex().id("rv-ci-log").max_h(260).overflow_y_scroll().p(8).rounded(6).bg(t.raised).font_family(settings().font_family ?? "JetBrains Mono").text_size(TYPE.small)
+        .children(log.text.split("\n").map((l) => div().flex_none().h(18).whitespace_nowrap().overflow_hidden().child(l || " ")))))
+      .child(h_flex().gap(6)
+        .when(n > 0, (x) => x.child(pill("rv-ci-copy", t, "Copy log", (_e, cx) => { copyText(log.text); this.note = `The log of ${check} is on the clipboard (${n} lines).`; cx.notify(); })))
+        .when(Boolean(r.link), (x) => x.child(pill("rv-ci-open", t, `Open on ${host} ↗`, () => openUrl(r.link))))
+        .when(n > 0, (x) => x.child(pill("rv-ci-agent", t, "Send to agent…", (_e, cx) => this.previewSend(cx, { what: `Failed check ${check}`, own: "", prompt: ciPrompt({ pr: this.prSel, check, steps: log.steps, text: log.text, url: r.link }), guard: !this.trustedPr() }))
+          .tooltip("Opens a preview of what goes to the PR's agent: nothing is sent before you confirm."))));
   },
 
   // The box above the layers: the first few blockers, one line each. Folded to its heading while a layer is open
@@ -5379,7 +5428,7 @@ export const ReviewMode = {
     out.push(head("rv-bm", "Before merge", `What stands before the merge, most urgent first: security, the findings that break a criterion, criteria not met, then failed checks, fixes to verify and overlapping PRs.${groups.length ? `\n${rows.length} here: ${groups.map((p) => p.text).join(", ")}.` : ""}`));
     if (Boolean(task.note)) out.push(div().px(6).pb(4).text_size(TYPE.small).text_color(t.ansi3).truncate().child(task.note));
     if (!rows.length) out.push(div().px(6).text_size(TYPE.body).text_color(t.muted).child(ai ? "Nothing stands before the merge." : "No analysis yet: the reviewers' findings are below."));
-    out.push(...shown.map(mergeRow));
+    out.push(...shown.flatMap((r, k) => [mergeRow(r, k), ...(r.kind === "ci" && this.ciOpen ? [this.ciBlock(t)] : [])]));
     if (hidden.length) out.push(div().id("rv-bm-more").px(16).py(2).text_size(TYPE.small).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click(flip("bm-all"))
       .child(`${hidden.length} more: ${mergeGroups(hidden).map((p) => p.text).join(", ")} ▸`));
     else if (open("bm-all") && rows.length > 5) out.push(div().id("rv-bm-less").px(16).py(2).text_size(TYPE.small).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click(flip("bm-all")).child("Show the first five ▴"));
@@ -6146,7 +6195,7 @@ export const ReviewMode = {
     const intent = Boolean(task.jira || task.note || (task.title && task.title !== pr.title));
     // The rules and checks by name, what failed first; the count is the bar's (checkGroups: the repo rules only).
     const rank = (r) => [false, null, true, "n/a"].indexOf(r.ok);
-    const all = [...checks.filter((c) => !c.rule).map((c) => ({ ok: c.ok, name: c.name, sub: c.ok === true ? "" : c.why ?? "", where: c.where })),
+    const all = [...checks.filter((c) => !c.rule).map((c) => ({ ok: c.ok, name: c.name, sub: c.ok === true ? "" : c.why ?? "", where: c.where, ci: c.ci, link: c.link })),
       ...realRules(ai?.rules ?? []).map((r) => ({ ok: r.status === "pass" ? true : r.status === "fail" ? false : "n/a", name: r.rule, sub: `${r.source}${r.where ? ` · ${r.where}` : ""}${r.why ? `: ${r.why}` : ""}`, where: r.where }))]
       .sort((a, b) => rank(a) - rank(b));
     const MARK = { true: ["✓", "ansi2", "Passed"], false: ["✗", "foreground", "Failed"], null: ["…", "ansi3", "Not decided yet"], "n/a": ["n/a", "muted", "Does not apply to this PR"] }; // red is the security part's
@@ -6174,10 +6223,13 @@ export const ReviewMode = {
         "Components this PR adds or changes, as the analysis counts them: click for the Architecture impact page", (_e, cx) => { this.page = "arch"; cx.notify(); })))
       .when(all.length > 0, (e) => e.child(line("rv-ov-rules", "Repo rules", div().child(ruleText), open ? "Hide the rules and checks" : "Show the rules and checks by name", (_e, cx) => { this.rulesOpen = !open; cx.notify(); })))
       // One line a rule: its name; where it comes from and why it failed in the tooltip.
-      .when(all.length > 0 && open, (e) => e.children(all.map((r, k) => h_flex().id(`rv-ck-${k}`).tooltip([`${MARK[r.ok][2]}: ${r.name}`, r.sub && plain(r.sub), r.where && "Click to jump to the code."].filter(Boolean).join("\n")).gap(10).items_center().pl(100).pr(6).py(2).rounded(6).text_size(TYPE.small)
+      // A failed CI check opens its failed job's log under "Before merge" (ciShow, ciBlock).
+      .when(all.length > 0 && open, (e) => e.children(all.map((r, k) => h_flex().id(`rv-ck-${k}`).tooltip([`${MARK[r.ok][2]}: ${r.name}`, r.sub && plain(r.sub), r.where ? "Click to jump to the code." : r.ci && r.ok === false ? "Click for the failed steps and the end of their log." : ""].filter(Boolean).join("\n")).gap(10).items_center().pl(100).pr(6).py(2).rounded(6).text_size(TYPE.small)
         .when(Boolean(r.where), (x) => x.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.jumpTo(r.where, cx)))
+        .when(!r.where && r.ci && r.ok === false, (x) => x.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.ciShow(r, cx, true); this.pagePart("main", cx); cx.notify(); }))
         .child(div().w(22).flex_none().font_semibold().text_color(t[MARK[r.ok][1]]).child(MARK[r.ok][0]))
-        .child(div().flex_1().min_w(0).truncate().child(r.name))))
+        .child(div().flex_1().min_w(0).truncate().child(r.name))
+        .when(r.ci && r.ok === false, (x) => x.child(div().flex_none().text_color(t.accent).child("Log ▴")))))
         .when(!ctx, (x) => x.child(div().pl(100).text_size(TYPE.small).text_color(t.muted).child("CI checks and mergeability load in the background…"))))
       .when(related.length > 0, (e) => e.child(line("rv-ov-related", "Related PRs", div().child(`${[related.some((p) => p.above) && `${related.filter((p) => p.above).length} on top of this PR`, related.some((p) => !p.above) && `${related.filter((p) => !p.above).length} touch the same files`].filter(Boolean).join(" · ")} ${this.relOpen ? "▾" : "▸"}`), "Other PRs that change the same files, and the ones that build on this PR: click to show them",
         (_e, cx) => { this.relOpen = !this.relOpen; cx.notify(); }))
