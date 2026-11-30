@@ -1219,3 +1219,12 @@ console.log("ok");
   assert.equal(pr.keepViewed(["a.js"], null, [a]).keys["a.js"], pr.fileKey(a));
   assert.deepEqual(pr.keepViewed(["gone.js"], { "gone.js": "x" }, [a]), { seen: ["gone.js"], keys: { "gone.js": "x" } });
 }
+
+// V: the next file not viewed, after the one you are in, wrapping; none when all are viewed.
+{
+  const paths = ["a", "b", "c", "d"];
+  assert.equal(pr.nextUnviewed(paths, "b", new Set(["b", "c"])), "d");
+  assert.equal(pr.nextUnviewed(paths, "d", new Set(["d", "b"])), "a");
+  assert.equal(pr.nextUnviewed(paths, null, new Set(["a"])), "b");
+  assert.equal(pr.nextUnviewed(paths, "a", new Set(paths)), null);
+}

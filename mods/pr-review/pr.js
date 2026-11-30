@@ -171,6 +171,14 @@ export function keepViewed(seen = [], keys = null, files = []) {
   return { seen: out, keys: outKeys };
 }
 
+// V: the first file after `from` (wrapping, from the top when `from` is none of them) that is not viewed; null when
+// every file is.
+export function nextUnviewed(paths, from, seen) {
+  const k = paths.indexOf(from);
+  for (let i = 1; i <= paths.length; i++) { const p = paths[(k + i) % paths.length]; if (!seen.has(p)) return p; }
+  return null;
+}
+
 // Every hunk of a splitPatch result with a stable id (path + its lines without the @@ numbers, so a moved
 // hunk keeps it) and a short alias h1..hn for the model.
 export function hunksOf(files) {

@@ -26,7 +26,7 @@ import { mdParts, mdJoin, mdHead, mdLines, codeStats } from "./markdown.js"; // 
 import { highlightJob, highlightStep, highlightLines, langOf, firstLineOf, colors, renderLine, refAt } from "./syntax.js";
 import { lookup, warm, contents, where, setTrusted } from "./defs.js";
 import { recommendModel, tierSteps } from "./pr.js";
-import { diffRows, hunksOf, selection, uiLine, lineKey, rangeOf, MODELS, tierOf, codeModel, priceOf, reviewRequest, mapReview, suspectComment, stepKey, fileRows, fileTree, atLine, splitPatch, withSecurity, securityStart, fileKey, keepViewed } from "./pr.js";
+import { diffRows, hunksOf, selection, uiLine, lineKey, rangeOf, MODELS, tierOf, codeModel, priceOf, reviewRequest, mapReview, suspectComment, stepKey, fileRows, fileTree, atLine, splitPatch, withSecurity, securityStart, fileKey, keepViewed, nextUnviewed } from "./pr.js";
 import { ghTarget, lowValue, markReviewed, sinceBase, verifyCandidates, applyVerification, blastArch, preMergeChecks, mergeBlockers, triageOf } from "./pr.js";
 import { diffLines, inDiff, ghReview, lineThreads, suggestionBlock, buildReview, layoutPlan, specElements, diagramsState, codeOf, isStale } from "./pr.js";
 import { wheelStep, foldOnOpen, allocate, recenter, hsVisible, pastTop } from "./views.js";
@@ -113,7 +113,7 @@ const fileOf = (patch, path) => {
 };
 // The items that start a card under a line: side by side they carry the mark of their half (item).
 const SIDE_HEAD = new Set(["find", "ch", "gh", "compose", "sug", "def", "hidden"]);
-const KEYS_POP = { width: 340, height: 330 }; // the "?" popup: sized to its rows and the last line
+const KEYS_POP = { width: 400, height: 390 }; // the "?" popup: sized to its rows and the last line
 const COMPOSE = 168; // the composer row: header + a fixed-height textarea (the list needs every row's height up front)
 const progressFile = () => `${appHome()}/pr-data/review-progress.json`; // per PR: progress and where you were (bounded)
 const MAX_PROGRESS = 100;
@@ -267,7 +267,7 @@ export function renderKeys() {
   return v_flex().id("rv-keys-pop").size_full().p(12).gap(7).bg(t.popover).text_color(t.foreground).text_size(TYPE.body)
     .child(div().font_semibold().child("Keyboard shortcuts"))
     .child(div().pb(2).text_size(TYPE.small).whitespace_normal().child("Click a line number or press c to comment; shift-click for a range."))
-    .children([["j k", "next / previous file (Analysis tab: layer)"], ["n p", "next / previous hunk"], ["c", "comment on the selected line"], ["a x", "add the open AI note as a comment / hide it"],
+    .children([["j k", "next / previous file (Analysis tab: layer)"], ["J K", "next / previous file, from either tab"], ["v", "mark viewed and go to the next file"], ["n p", "next / previous hunk"], ["c", "comment on the selected line"], ["a x", "add the open AI note as a comment / hide it"],
       ["⌘ click", "go to definition"], ["⌘ ↩", "add the comment (in the composer)"], ["Esc", "close composer or popover, else back"]].map(([k, what]) =>
       h_flex().gap(10).items_center().child(h_flex().w(74).flex_none().gap(3).children(k.split(" ").map((x) => kbd(t, x)))).child(div().text_color(t.muted).child(what))));
 }
@@ -670,6 +670,9 @@ export const ReviewMode = {
         this.showDetails({ id: n.id, label: n.label ?? n.id, group: (this.ai.arch.groups ?? []).find((g) => g.id === n.group)?.label, at: n.at ?? n.evidence, kind: "node", description: n.description }, `arch:${n.id}`, cx, false, true); }
     }
     else if (name === "order") { if (arg === "reading" || arg === "risk") { this.order = arg; this.cur = 0; } }
+    // Reading keys for keys.json: never while a text field of the review has the keyboard (its letters are text).
+    else if (name === "file-next" || name === "file-prev") { if (!this.typing) this.fileStep(name === "file-next" ? 1 : -1); }
+    else if (name === "viewed-next") { if (!this.typing) this.viewedNext(cx); }
     else if (name === "viewed") { if (this.patch?.some((f) => f.path === arg)) this.toggleSeen(arg, cx); } // viewed:<path>: a click on that file's "Viewed" box
     else if (name === "minimize") minimize();
     // The same as their clicks: "Run review" (the reviewers popup), the composer's "Start a review / Add review
@@ -1766,6 +1769,18 @@ export const ReviewMode = {
     const paths = this.shown().patch.map((f) => f.path);
     const path = paths[paths.indexOf(this.fileFocus) + dir] ?? paths[0];
     if (path) { this.fileFocus = path; this.scrollTo("files", path); }
+  },
+  // J / K (and pr-review.file-next / file-prev): the next or previous file in the Files tab, from either tab.
+  fileStep(dir) { this.tab = "files"; this.page = null; this.goFile(dir); if (this.fileFocus) this.unfold(this.fileFocus); },
+  // V (and pr-review.viewed-next): the file you are in is viewed (it is not unticked), and the next one not viewed opens.
+  viewedNext(cx) {
+    const paths = this.shown().patch.map((f) => f.path), here = this.fileFocus ?? this.byId?.get(this.focusHunk)?.path ?? paths[0];
+    if (!here) return;
+    if (!this.prog.seen.has(here)) this.toggleSeen(here, cx);
+    const next = nextUnviewed(paths, here, this.prog.seen);
+    this.tab = "files"; this.page = null;
+    if (!next) { this.note = "Every file is viewed."; return; }
+    this.fileFocus = next; this.unfold(next); this.scrollTo("files", next);
   },
 
   // ---- the diff as list items (one virtual list per tab)
@@ -2877,6 +2892,8 @@ export const ReviewMode = {
       const d = k === "j" ? 1 : -1;
       if (this.tab === "steps") this.goStep(this.cur + d, cx); else this.goFile(d);
     }
+    else if (k === "shift-j" || k === "shift-k") this.fileStep(k === "shift-j" ? 1 : -1);
+    else if (k === "v" || k === "shift-v") this.viewedNext(cx);
     else if (k === "n" || k === "p") this.goHunk(k === "n" ? 1 : -1, cx);
     else if (k === "c") this.openComposer(cx, null, true);
     else if (k === "shift-/" || e.key === "?") this.command("keys", cx);
