@@ -133,3 +133,12 @@ try:
 except llm.RunFailed as e:
     assert "stdin" in str(e), e
 print("stdin ok")
+
+# harness.command as a list or as a string, the same way Setup reads it: split at whitespace, never by a shell.
+llm.config = lambda: {"harness": {"command": "h  run --model {model}"}}
+assert llm.harness() == ["h", "run", "--model", "{model}"], llm.harness()
+llm.config = lambda: {"harness": {"command": "h; rm x"}}
+assert llm.harness() == ["h;", "rm", "x"]  # plain words, no shell: nothing is chained
+llm.config = lambda: {"harness": {"command": "  "}}
+assert llm.harness() is None
+print("command forms ok")

@@ -43,7 +43,9 @@ def harness():
     The prompt goes on its stdin, never on the command line (other users' `ps` would show it, and a long diff would
     pass the system's argument limit)."""
     cmd = (config().get("harness") or {}).get("command")
-    return [str(x) for x in cmd] if isinstance(cmd, list) and cmd else None
+    # A list, or a string split at whitespace as Setup splits it (setup.js harnessCommand); never through a shell.
+    argv = [str(x) for x in cmd] if isinstance(cmd, list) else cmd.split() if isinstance(cmd, str) else []
+    return argv or None
 
 
 def harness_argv(cmd, model):
