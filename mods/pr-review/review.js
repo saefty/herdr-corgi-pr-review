@@ -221,7 +221,7 @@ export function renderReviews() {
     .children([right].filter(Boolean));
   const cur = codexMenu().find((c) => c.value === (shared("review.codexModel") || "")) ?? codexMenu()[0];
   return v_flex().id("rv-reviews").size_full().p(8).gap(4).bg(t.popover).text_color(t.foreground).text_size(TYPE.body)
-    .child(row("analysis", REVIEWERS.analysis[0], REVIEWERS.analysis[1], mine && meta.busy ? `Running with ${modelLabel(meta.busy)}${meta.busyAt ? ` · ${clock(Math.max(0, Date.now() - meta.busyAt))}` : ""}${meta.busyAt && Date.now() - meta.busyAt > 10 * 60000 ? " · no output yet (the harness answers at the end)" : ""}`
+    .child(row("analysis", REVIEWERS.analysis[0], REVIEWERS.analysis[1], mine && meta.busy ? `Running with ${modelLabel(meta.busy)}${meta.busyAt ? ` · ${clock(Math.max(0, Date.now() - meta.busyAt))}` : ""}${meta.busyAt && Date.now() - meta.busyAt > 10 * 60000 ? " · no output yet (the answer comes at the end)" : ""}`
       : a ? [`${meta.findings?.analysis ?? 0} ${meta.findings?.analysis === 1 ? "finding" : "findings"}`, a.cost != null ? `$${Number(a.cost).toFixed(3)}` : null, modelLabel(a.model)].filter(Boolean).join(" · ")
       : "Not run on this PR yet. It starts from the Overview page.", false, null))
     .children(reviewersNow().map(([k, [label, c]]) => {
