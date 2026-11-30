@@ -17,6 +17,7 @@ if (!existsSync(FIXTURES)) {
 
 const { default: PrReview } = await import("./main.js");
 const { splitPatch, hunksOf, diffRows, hash, mapReview, lineKey, reviewRequest, runsOf, VERDICT_KEYS } = await import("./pr.js");
+const { parseLink } = await import("./host.js");
 const { langOf } = await import("./syntax.js");
 const { foldOnOpen, resWatch } = await import("./views.js");
 const R = await import("./review.js");
@@ -88,8 +89,8 @@ async function deep(v, at) {
   v.defFile = null; v.worktree = wt;
 }
 
-async function open({ diff, analysis = null, findings = null, ctx = null, pr = 2, title = "feat(events): loan events", trusted = true, impact = null }) {
-  const url = `https://github.com/saefty/corgi-demo/pull/${pr}`, target = { url, repo: "saefty/corgi-demo", number: pr, title, base: "main", ...(trusted ? {} : { source: "repo", author: "someone" }) };
+async function open({ diff, analysis = null, findings = null, ctx = null, pr = 2, title = "feat(events): loan events", trusted = true, impact = null, url: link = null, state = null }) {
+  const url = link ?? `https://github.com/saefty/corgi-demo/pull/${pr}`, at = parseLink(url), target = { url, repo: at.repo, number: at.number, title, base: "main", ...(state ? { state } : {}), ...(trusted ? {} : { source: "repo", author: "someone" }) };
   S.store.clear(); S.files.clear(); S.props = null;
   S.store.set("review.target", target);
   if (findings) S.files.set(`/h/pr-data/findings/${hash(url)}.json`, findings);
@@ -1473,6 +1474,38 @@ assert.deepEqual(late, [], "a spawned task threw");
     S.exec = null; S.store.delete("host.logins");
     if (was.login === undefined) S.store.delete("gh.login"); else S.store.set("gh.login", was.login);
     if (was.logins !== undefined) S.store.set("host.logins", was.logins);
+  }
+}
+S.props = null;
+// A GitLab merge request, drawn: its link names the host, so every word that names the change says MR, the way out to
+// the host says where it lives, and its head comes from mrs.py view. The GitHub fixtures above never say MR.
+{
+  const url = "https://gitlab.com/g/sub/p/-/merge_requests/7", sha = "0f1e2d3c4b5a6978", asked = [];
+  const was = { exec: S.exec, spaces: S.spaces };
+  S.exec = async (cmd, args = []) => {
+    if (cmd === "python3" && String(args[0]).endsWith("mrs.py") && args[1] === "view") { asked.push(args[2]); return { code: 0, stdout: JSON.stringify({ number: 7, title: "feat(events): loan events", url, headRefName: "feat/events", headRefOid: sha, baseRefName: "main", state: "open" }), stderr: "" }; }
+    return { code: 1, stdout: "", stderr: "stub" };
+  };
+  try {
+    const v = await open({ diff: fx("pr2.diff"), analysis: fx("analysis.json"), findings: fx("findings.json"), url, state: "open" });
+    // The bar: this host's own word for the change, short in the badge and long in its tooltip. The bar is its own copy.
+    S.props = { part: "bar" }; S.texts = new Set(); S.tips = new Map();
+    const bar = new PrReview(); bar.init({}, base); bar.render(base);
+    assert.ok(S.texts.has("MR open"), "the bar badge reads MR open");
+    assert.equal(S.tips.get("rv-bar-state"), "The merge request's state on GitLab", "and its tooltip names a merge request");
+    S.texts = null; S.tips = null;
+    // The head: mrs.py view answered for this merge request, and gh was not asked at all.
+    assert.equal(await v.headOf(url), sha, "the head is the one mrs.py view gave");
+    assert.deepEqual(asked, [url], "asked once, with mrs.py view and this merge request's link");
+    // The panel's way out: Open ↗ names the merge request and the host it lives on.
+    S.props = {}; S.spaces = [{ id: "s1", active: true, folder: "/repo", tabs: [] }]; S.texts = new Set(); S.tips = new Map();
+    S.store.set("pr.selected", { all: url }); S.store.set("pr.picked", { [url]: v.prSel });
+    const p = new PrReview(); p.init({}, cx); await settle();
+    frame("the panel with a merge request chosen", () => p.render(cx));
+    assert.ok(S.texts.has("GitLab ↗"), "the panel has its way out to GitLab");
+    assert.equal(S.tips.get("pr-web"), "Open this MR on GitLab in the browser", "and its tooltip names the merge request and where it lives");
+  } finally {
+    S.exec = was.exec; S.spaces = was.spaces; S.props = null; S.texts = null; S.tips = null;
   }
 }
 console.log(`smoke ok: ${shown} frames`);
