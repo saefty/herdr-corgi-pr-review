@@ -140,3 +140,17 @@ with tempfile.TemporaryDirectory() as roots:
     except RuntimeError as e:
         assert "Not a PR url" in str(e), e
 print("merge request ok")
+
+# A new clone: GitHub through gh (its login), GitLab through git, HTTPS before SSH. No network: the calls are recorded.
+with tempfile.TemporaryDirectory() as roots:
+    worktree.BASES = [pathlib.Path(roots)]
+    seen, real = [], worktree.subprocess.run
+    worktree.subprocess.run = lambda args, **kw: seen.append(args) or subprocess.CompletedProcess(args, 0, "", "")
+    try:
+        worktree.clone_for("acme", "api", clone=True, hostname="github.com")
+        worktree.clone_for("group/sub", "project", clone=True, hostname="gitlab.example", gitlab=True)
+    finally:
+        worktree.subprocess.run = real
+    assert seen[0][:3] == ["gh", "repo", "clone"] and seen[0][3] == "acme/api", seen
+    assert seen[1][:2] == ["git", "clone"] and seen[1][-2] == "https://gitlab.example/group/sub/project.git", seen
+print("clone ok")

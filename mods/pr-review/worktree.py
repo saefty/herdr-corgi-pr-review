@@ -72,14 +72,10 @@ def find_clone(owner, repo, local=None):
     return None
 
 
-def origin_of(path):
-    """A checkout's origin URL, or None."""
-    r = subprocess.run(["git", "remote", "get-url", "origin"], cwd=path, capture_output=True, text=True, timeout=30)
-    return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
-
-
-def clone_for(owner, repo, clone=False, local=None, url=None, hostname=None):
-    """The clone to work in (find_clone); none: a new one under the first root with clone=True, else NeedClone."""
+def clone_for(owner, repo, clone=False, local=None, hostname=None, gitlab=False):
+    """The clone to work in (find_clone); none: a new one under the first root with clone=True, else NeedClone.
+    GitHub clones through gh (its login); GitLab through git, HTTPS first, then SSH (a private project with no
+    credential helper answers only over SSH)."""
     found = find_clone(owner, repo, local)
     if found:
         return found
@@ -90,21 +86,21 @@ def clone_for(owner, repo, clone=False, local=None, url=None, hostname=None):
     if not clone:
         raise NeedClone(dest)
     base.mkdir(parents=True, exist_ok=True)
-    # The space's own checkout already knows the right remote and its login; else try HTTPS, then SSH (a private repo
-    # with no credential helper answers only over SSH).
-    remotes = [origin_of(local)] if local and is_repo(local, owner, repo) else []
-    if hostname:
-        remotes += [f"https://{hostname}/{owner}/{repo}.git", f"git@{hostname}:{owner}/{repo}.git"]
-    remotes = [r for r in dict.fromkeys(remotes) if r] or [url]
+    if not gitlab:
+        r = subprocess.run(["gh", "repo", "clone", f"{owner}/{repo}", str(dest), "--", "--filter=blob:none", "--no-checkout"],
+                           capture_output=True, text=True, timeout=600)
+        if r.returncode != 0:
+            raise RuntimeError(f"gh repo clone: {r.stderr.strip()[:300]}")
+        return dest
     why = None
-    for remote in remotes:
+    for remote in (f"https://{hostname}/{owner}/{repo}.git", f"git@{hostname}:{owner}/{repo}.git"):
         shutil.rmtree(dest, ignore_errors=True)
         r = subprocess.run(["git", "clone", "--filter=blob:none", "--no-checkout", remote, str(dest)],
                            capture_output=True, text=True, timeout=600)
         if r.returncode == 0:
             return dest
         why = (r.stderr or r.stdout).strip()[:300]
-    raise RuntimeError(f"git clone: {why or 'no remote to clone from'}")
+    raise RuntimeError(f"git clone: {why}")
 
 
 def remove(clone, tree):
@@ -168,9 +164,9 @@ def main(url, clone=False, local=None):
         raise RuntimeError(f"Not a PR url: {url}")
     owner, _, repo = link["repo"].rpartition("/")  # GitLab's nested group stays in owner
     n = link["number"]
-    clone = clone_for(owner or link["repo"], repo or link["repo"], clone, local, url=url, hostname=link["hostname"])
-    # GitHub publishes a PR's head as refs/pull/<n>/head; GitLab as refs/merge-requests/<n>/head.
     gitlab = link["host"] == host.GITLAB
+    clone = clone_for(owner or link["repo"], repo or link["repo"], clone, local, hostname=link["hostname"], gitlab=gitlab)
+    # GitHub publishes a PR's head as refs/pull/<n>/head; GitLab as refs/merge-requests/<n>/head.
     refspec = f"+refs/merge-requests/{n}/head:refs/review/{n}" if gitlab else f"+refs/pull/{n}/head:refs/review/{n}"
     git("fetch", "--quiet", "origin", refspec, cwd=clone)
     head = git("rev-parse", f"refs/review/{n}", cwd=clone)
