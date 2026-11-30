@@ -995,6 +995,10 @@ await tour(await open({ ...PR2 }), "PR #2 with nothing yet");
   const doc = JSON.parse(fx("findings-s.json")); doc.resilience = JSON.parse(fx("resilience-r2.json"));
   const v = await open({ ...PR2, analysis: fx("analysis-s.json"), findings: JSON.stringify(doc) }), tt = S.theme;
   const texts = (part) => { S.texts = new Set(); S.lists.length = 0; part(); for (let k = 0; k < S.lists.length && k < 200; k++) S.lists[k].render({ start: 0, end: S.lists[k].n }, cx); const got = [...S.texts]; S.texts = null; S.lists.length = 0; return got; };
+  // Claude Code without a harness: Change model offers a class up or down and marks the recommended one, as before.
+  { const was = v.deep; v.deep = { ...v.deep, runModels: { [`${v.deepKey()}|security`]: "opus" } }; v.offerMenu = "security";
+    const got = texts(() => v.runOffer("security", tt)); v.offerMenu = null; v.deep = was;
+    assert.ok(got.some((x) => / · recommended$/.test(x)), `the model menu marks the recommended model: ${got.join(" | ")}`); }
   // UX 1: the Resilience page and its Markdown say the number the list shows, never the run's id of a path or finding.
   v.command("page:res", cx); v.command("res-more", cx); v.command("res-clean", cx);
   const listed = v.resNow().paths.map((p) => p.id), ID = /\b(?:Path p\d+:|r_f\d+\b)|\(p\d+\)/;

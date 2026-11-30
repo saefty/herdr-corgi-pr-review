@@ -5,7 +5,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar } from "gpui-base";
 import { exec, run, shared, setShared, appHome, readTextFile } from "herdr";
-import { checkScript, parseCheck, report, blockers, found, pretypeArgv, harnessTool } from "./setup.js";
+import { checkScript, parseCheck, report, blockers, found, pretypeArgv, harnessTool, harnessCommand } from "./setup.js";
 import { TYPE } from "./views.js"; // the text sizes (U34)
 
 export const SETUP_KEY = "pr-review.setup";
@@ -16,9 +16,13 @@ export const hasTool = (name) => found(shared(SETUP_KEY), name);
 
 // The settings file (optional, PROVIDERS.md): language, cloneRoot, globalRules, ledger, sessionTitles.
 export const configFile = () => `${appHome()}/pr-review.config.json`;
+let lastConfig = {};
 export async function readConfig() {
-  try { return JSON.parse(await readTextFile(configFile()) ?? "{}") ?? {}; } catch { return {}; }
+  try { lastConfig = JSON.parse(await readTextFile(configFile()) ?? "{}") ?? {}; } catch { lastConfig = {}; }
+  return lastConfig;
 }
+// Whether a harness runs the AI parts (harness.command in the config last read): the names that say Claude follow it.
+export const harnessSet = () => Boolean(harnessCommand(lastConfig));
 
 // Clipboard and browser on macOS and Linux.
 export const copyText = (text) => exec("sh", ["-c", 'printf %s "$0" | (pbcopy 2>/dev/null || wl-copy 2>/dev/null || xclip -selection clipboard 2>/dev/null)', text]).catch(() => null);

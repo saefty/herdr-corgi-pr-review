@@ -102,3 +102,11 @@ llm.config = lambda: {"harness": {"command": ["h", "{prompt}"]}}
 llm.run_harness("Review analysis", "p", schema={}, timeout=180)
 assert seen["timeout"] == 180, seen
 print("timeout ok")
+
+# The ledger's name for the code reviewer: Claude's on the default path (cost reports read it), the work's with a harness.
+import reviewers  # noqa: E402
+llm.config = lambda: {}
+assert reviewers.feature("claude") == "Claude code review" and reviewers.feature("security") == "Security review"
+llm.config = lambda: {"harness": {"command": ["h"]}}
+assert reviewers.feature("claude") == "Code review"
+print("feature names ok")
