@@ -28,4 +28,5 @@ assert host.parse_link("https://example.com/x") is None
 assert host.web_url({"host": host.GITHUB, "hostname": "github.com", "repo": "o/r", "number": 12}) == "https://github.com/o/r/pull/12"
 assert host.web_url({"host": host.GITLAB, "hostname": "gitlab.com", "repo": "g/sub/p", "number": 7}) == "https://gitlab.com/g/sub/p/-/merge_requests/7"
 assert host.web_url(None) is None
+assert host.host_of("git@github.com:o/r.git", {"host": "gitlab"}) == host.GITHUB  # the config names only an unknown host
 print("ok")

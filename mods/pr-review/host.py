@@ -25,10 +25,7 @@ def remote_host(remote):
 
 
 def host_of(remote, cfg=None):
-    """github, gitlab, or None for a host whose name does not say, unless cfg["host"] names it."""
-    named = str((cfg or {}).get("host") or "").lower()
-    if named in (GITHUB, GITLAB):
-        return named
+    """github, gitlab, or None for a host whose name does not say; cfg["host"] names only such a host."""
     h = remote_host(remote)
     if not h:
         return None
@@ -36,7 +33,8 @@ def host_of(remote, cfg=None):
         return GITHUB
     if h == "gitlab.com" or h.startswith("gitlab.") or re.search(r"(^|\.)gitlab[.-]", h):
         return GITLAB
-    return None
+    named = str((cfg or {}).get("host") or "").lower()
+    return named if named in (GITHUB, GITLAB) else None
 
 
 def parse_remote(remote, cfg=None):

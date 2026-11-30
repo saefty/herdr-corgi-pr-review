@@ -12,15 +12,15 @@ export function remoteHost(remote) {
   try { return new URL(u).hostname.toLowerCase() || null; } catch { return null; }
 }
 
-// Which host a remote belongs to: its name says so, or the config names it. Unknown hosts stay unknown.
+// Which host a remote belongs to: its name says so, else the config names it (only then: a github.com remote stays
+// GitHub when the config says gitlab). Unknown hosts stay unknown.
 export function hostOf(remote, cfg = {}) {
-  const named = String(cfg.host ?? "").toLowerCase();
-  if (named === GITHUB || named === GITLAB) return named;
   const h = remoteHost(remote);
   if (!h) return null;
   if (h === "github.com") return GITHUB;
   if (h === "gitlab.com" || /(^|\.)gitlab[.-]/.test(h) || h.startsWith("gitlab.")) return GITLAB;
-  return null;
+  const named = String(cfg.host ?? "").toLowerCase();
+  return named === GITHUB || named === GITLAB ? named : null;
 }
 
 // A remote's host name and repository path, keeping GitLab's nested groups: "git@gitlab.com:g/sub/p.git" →

@@ -13,6 +13,7 @@ assert.equal(hostOf("https://gitlab.com/g/p.git"), GITLAB);
 assert.equal(hostOf("https://gitlab.example.com/g/p.git"), GITLAB);
 assert.equal(hostOf("git@git.example.com:g/p.git"), null);
 assert.equal(hostOf("git@git.example.com:g/p.git", { host: "gitlab" }), GITLAB); // the config names an unknown host
+assert.equal(hostOf("git@github.com:o/r.git", { host: "gitlab" }), GITHUB); // and only an unknown one
 
 assert.deepEqual(parseRemote("git@gitlab.com:group/sub/project.git"), { host: GITLAB, hostname: "gitlab.com", repo: "group/sub/project" });
 assert.deepEqual(parseRemote("https://github.com/o/r.git"), { host: GITHUB, hostname: "github.com", repo: "o/r" });
