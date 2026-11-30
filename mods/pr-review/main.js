@@ -19,7 +19,7 @@ import { v_flex, h_flex, InputState, Input, Scrollbar, Editor, EditorState, Text
 import { focused, exec, hc, run, theme, settings, readTextFile, writeTextFile, shared, setShared, appHome, home, layout, props, watchFolder, nextCommand, checking } from "herdr";
 import { spaces, panes, agents, terminals, feed, feedIfAsked, whenFed } from "./live.js"; // never straight from Herdr: one read and this copy is drawn on every agent's status change
 import { diffRows, buildPrompt, splitPatch, selection, nextChange, lineLabel, anchorRow, buildReview, hunksOf, hash, uiLine, reviewRequest, mapReview, triageOf, isSecurity, withThreats, knownOf } from "./pr.js";
-import { parsePrRef, ghTarget, pruneSources, codeModel, windowActive, pollDue, pollAfter, tabName } from "./pr.js";
+import { parsePrRef, ghTarget, pruneSources, codeModel, windowActive, pollDue, pollAfter, tabName, linePairs, wordDiff } from "./pr.js";
 import { hostOfLink, parseRemote } from "./host.js";
 import * as C from "./context.js";
 import { tabArgs } from "./threads.js"; // a new Claude tab with the PR's text: no MCP servers
@@ -29,7 +29,7 @@ import { chip, PRIORITY_TIP, layoutPump } from "./stack.js";
 import { panelState, bodyTab, DONE_DAYS, diffTooLarge, filesToDiff, isOpenPr, byState, listRows, riskSignal, progressText, pendingText, rowMarks, mineGroups, progressRows, removedText, withPick, openSig, panelShown, byRef, fileRisk, leftNow, wrapCode, codeCols, sliceSpans, markLabel, textW, panelButtons, panelHit, panelPress, PANEL_EDGE, spaceFolders, headBranch, spaceBranches, eachRepo, branchPrQuery, branchPrs, spaceOrder, focusedPr, spaceEmpty, worktreePrs } from "./views.js";
 import { keepLast, dragPath, miniRowPx } from "./views.js"; // every cache has a limit; a file head's path to drag; the chip's own row
 import { ReviewMode, startReview, startExplore, saveKey, flowCard, modelPills, modelLabel, renderReviews, renderAgentBar, renderKeys, renderCardMenu, renderMini, miniModel, resumeMini } from "./review.js";
-import { highlightJob, highlightStep, langOf, firstLineOf, colors, renderLine, editorSyntax } from "./syntax.js";
+import { highlightJob, highlightStep, langOf, firstLineOf, colors, renderLine, renderMarked, editorSyntax } from "./syntax.js";
 import { TYPE } from "./views.js"; // the text sizes (U34)
 import { editorLink, editorCommand, startOpen, setEditors } from "./editor-view.js"; // "Open in <Editor>"
 import { copyText } from "./setup-view.js";
@@ -1194,13 +1194,29 @@ export default class PrReview extends View {
     // Wrap (the review's switch, shared "review.wrap"): a long line takes as many visual lines as the panel's width
     // asks for, broken as in the review (views.js wrapCode), each with its colours (sliceSpans).
     const spans = (plain ? null : this.spans?.[i]) ?? [], s = String(text ?? ""), starts = this.lineWraps(row);
-    const line = (a, b) => h_flex().h(LINE_H).flex_none().overflow_hidden().children(renderLine(div, s.slice(a, b), starts.length > 1 ? sliceSpans(spans, a, b ?? s.length) : spans, colors(t)));
+    const words = plain ? null : this.panelWords(i), bg = kind === "+" ? "#2ea04359" : "#f8514959";
+    const cut = (a, b) => words?.map(([p, q]) => [Math.max(p, a) - a, Math.min(q, b ?? s.length) - a]).filter(([p, q]) => q > p);
+    const line = (a, b) => h_flex().h(LINE_H).flex_none().overflow_hidden().children(renderMarked(div, s.slice(a, b), starts.length > 1 ? sliceSpans(spans, a, b ?? s.length) : spans, colors(t), cut(a, b), bg));
     return h_flex().id(part ? `r-${i}.${part}` : `r-${i}`).w_full().flex_none().gap(10).items_start()
       .when(kind === "+", (e) => e.bg("#2ea0431a")).when(kind === "-", (e) => e.bg("#f851491a"))
       .when(!plain && i >= lo && i <= hi && this.sel !== null, (e) => e.bg(t.selection))
       .when(selectable, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)))
       .child(div().w(30).h(LINE_H).flex_none().flex().items_center().justify_end().text_color(t.dim).child(number === undefined || part ? "" : String(number)))
       .child(v_flex().flex_1().min_w(0).overflow_hidden().children(part === null ? starts.map((a, k) => line(a, starts[k + 1])) : [line(starts[part] ?? 0, starts[part + 1])]));
+  }
+  // The changed words of a row of a changed line pair (pr.js linePairs, wordDiff), as in the review: worked out when
+  // the row is first drawn, kept per rows array.
+  panelWords(i) {
+    const rows = this.rows, k = rows[i]?.kind;
+    if (k !== "-" && k !== "+") return null;
+    if (this.panelWordMemo?.rows !== rows) this.panelWordMemo = { rows, pairs: linePairs(rows), marks: new Map() };
+    const w = this.panelWordMemo;
+    if (!w.marks.has(i)) {
+      const j = w.pairs.get(i);
+      if (j === undefined) w.marks.set(i, null);
+      else { const [lo, hi] = i < j ? [i, j] : [j, i], [x, y] = wordDiff(rows[lo].text, rows[hi].text); w.marks.set(lo, x); w.marks.set(hi, y); }
+    }
+    return w.marks.get(i);
   }
   // Where a line breaks with Wrap on (views.js wrapCode), kept per row and width: every render asks for every row.
   lineWraps(row) {

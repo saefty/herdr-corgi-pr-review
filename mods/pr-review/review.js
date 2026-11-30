@@ -23,10 +23,10 @@ import { withProof, PROOF_WORDS } from "./pr.js"; // Verify with an agent
 import { SOURCE as MD_SOURCE } from "./markdown.js";
 import { overviewMd, findingMd, findingsMd, layerMd, architectureMd, securityMd, verifyContextMd, resilienceMd } from "./markdown.js"; // Copy this page as Markdown
 import { mdParts, mdJoin, mdHead, mdLines, codeStats } from "./markdown.js"; // its preview: the text in sections, the code context counted
-import { highlightJob, highlightStep, highlightLines, langOf, firstLineOf, colors, renderLine, refAt } from "./syntax.js";
+import { highlightJob, highlightStep, highlightLines, langOf, firstLineOf, colors, renderLine, renderMarked, refAt } from "./syntax.js";
 import { lookup, warm, contents, where, setTrusted } from "./defs.js";
 import { recommendModel, tierSteps } from "./pr.js";
-import { diffRows, hunksOf, selection, uiLine, lineKey, rangeOf, MODELS, tierOf, codeModel, priceOf, reviewRequest, mapReview, suspectComment, stepKey, fileRows, fileTree, atLine, splitPatch, withSecurity, securityStart, fileKey, keepViewed, nextUnviewed, actionsJob, failedLog, ciPrompt } from "./pr.js";
+import { diffRows, hunksOf, selection, uiLine, lineKey, rangeOf, MODELS, tierOf, codeModel, priceOf, reviewRequest, mapReview, suspectComment, stepKey, fileRows, fileTree, atLine, splitPatch, withSecurity, securityStart, fileKey, keepViewed, nextUnviewed, actionsJob, failedLog, ciPrompt, linePairs, wordDiff } from "./pr.js";
 import { ghTarget, lowValue, markReviewed, sinceBase, verifyCandidates, applyVerification, blastArch, preMergeChecks, mergeBlockers, triageOf } from "./pr.js";
 import { diffLines, inDiff, ghReview, lineThreads, suggestionBlock, buildReview, layoutPlan, specElements, diagramsState, codeOf, isStale } from "./pr.js";
 import { wheelStep, foldOnOpen, allocate, recenter, hsVisible, pastTop } from "./views.js";
@@ -5921,9 +5921,25 @@ export const ReviewMode = {
   // x: px the unwrapped code is scrolled sideways (codeShift).
   code(r, it, ri = it.ri, a = 0, b = undefined, x = 0) {
     const m = this.spanMap?.get(it.src), text = m?.shown[ri]?.text ?? r.text, spans = m?.spans[ri] ?? [];
-    if (x > 0) return h_flex().flex_none().ml(-x).children(renderLine(div, text, spans, this.syn));
-    if (!a && b === undefined) return h_flex().overflow_hidden().children(renderLine(div, text, spans, this.syn));
-    return h_flex().overflow_hidden().children(renderLine(div, text.slice(a, b), sliceSpans(spans, a, b ?? text.length), this.syn));
+    const words = this.wordsOf(it.src, ri, m), bg = tint(r.kind) + "59", line = (t, sp, w) => renderMarked(div, t, sp, this.syn, w, bg);
+    if (x > 0) return h_flex().flex_none().ml(-x).children(line(text, spans, words));
+    if (!a && b === undefined) return h_flex().overflow_hidden().children(line(text, spans, words));
+    const end = b ?? text.length, cut = words?.map(([p, q]) => [Math.max(p, a) - a, Math.min(q, end) - a]).filter(([p, q]) => q > p);
+    return h_flex().overflow_hidden().children(line(text.slice(a, b), sliceSpans(spans, a, end), cut));
+  },
+  // The changed words of a row of a changed line pair (pr.js linePairs, wordDiff) on the text as drawn (tabs expanded
+  // once the colors are there), worked out when the row is first drawn and kept per rows array: a few rows a frame.
+  wordsOf(rows, ri, m) {
+    if (rows[ri]?.kind !== "-" && rows[ri]?.kind !== "+") return null;
+    const memo = (this.wordMemo ??= new WeakMap());
+    let w = memo.get(rows);
+    if (!w || w.shown !== m?.shown) memo.set(rows, (w = { shown: m?.shown, pairs: w?.pairs ?? linePairs(rows), marks: new Map() }));
+    if (!w.marks.has(ri)) {
+      const j = w.pairs.get(ri), tx = (k) => m?.shown[k]?.text ?? rows[k].text;
+      if (j === undefined) w.marks.set(ri, null);
+      else { const [lo, hi] = ri < j ? [ri, j] : [j, ri], [x, y] = wordDiff(tx(lo), tx(hi)); w.marks.set(lo, x); w.marks.set(hi, y); }
+    }
+    return w.marks.get(ri);
   },
   // One visual line of a diff line (it.part; a wrapped line takes one list item per visual line, rows of ROW px): the
   // marks bar, line numbers and sign on its first, a muted "↪" and no number on the next ones; the example values and

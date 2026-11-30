@@ -1264,3 +1264,14 @@ console.log("ok");
   assert.equal(viewed(huge, huge), false, "too big to key: read it again");
   assert.deepEqual(pr.keepViewed(["f"], {}, [{ path: "f", lines: ["+a"] }]).seen, [], "a save with keys but none for it");
 }
+
+// Changed words: the pairs of a block, the words that differ, nothing for lines that only share blanks or are too long.
+{
+  const rows = pr.diffRows(["@@ -1,4 +1,4 @@", " a", "-const x = 1;", "-y", "+const x = 2;", "+z", "+extra", " b"]);
+  assert.deepEqual([...pr.linePairs(rows)], [[2, 4], [4, 2], [3, 5], [5, 3]]);
+  assert.deepEqual(pr.wordDiff("const x = 1;", "const x = 2;"), [[[10, 11]], [[10, 11]]]);
+  assert.deepEqual(pr.wordDiff("return a + b;", "return a - c;"), [[[9, 12]], [[9, 12]]], "two changed words and the blank between them: one mark");
+  assert.deepEqual(pr.wordDiff("foo()", "bar[]"), [[], []], "no word in common: a replaced line");
+  assert.deepEqual(pr.wordDiff("a === b", "a == b"), [[[2, 5]], [[2, 4]]], "an operator is one token");
+  assert.deepEqual(pr.wordDiff("a ".repeat(200), "b ".repeat(200)), [[], []]);
+}

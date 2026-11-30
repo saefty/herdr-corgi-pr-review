@@ -191,6 +191,51 @@ export function sha256(text) {
   return h.map((x) => (x >>> 0).toString(16).padStart(8, "0")).join("");
 }
 
+// ---- changed words
+// The changed line pairs of a diff's rows: in each run of removed lines followed by added lines, the n-th removed
+// with the n-th added. Map row index → its partner's index (both ways).
+export function linePairs(rows) {
+  const out = new Map();
+  for (let i = 0; i < rows.length;) {
+    if (rows[i].kind !== "-") { i++; continue; }
+    let j = i; while (j < rows.length && rows[j].kind === "-") j++;
+    let k = j; while (k < rows.length && rows[k].kind === "+") k++;
+    for (let n = 0; n < Math.min(j - i, k - j); n++) { out.set(i + n, j + n); out.set(j + n, i + n); }
+    i = k;
+  }
+  return out;
+}
+// The words that differ between a removed line and its added partner: [[start, end]…] for each, by an LCS of tokens
+// (words, blanks, an operator as a whole such as === or &&, any other sign alone).
+// Capped (WORD_TOKENS tokens a line, so at most WORD_TOKENS² steps): a longer line, or a pair with no word in common
+// (a line replaced, not edited), gets no marks.
+export const WORD_TOKENS = 120;
+export function wordDiff(a, b) {
+  const tok = (s) => [...String(s).matchAll(/\w+|\s+|[=!<>&|+\-*/%^~?:.]+|[^\w\s]/g)].map((m) => [m[0], m.index]);
+  const x = tok(a), y = tok(b), n = x.length, m = y.length;
+  if (!n || !m || n > WORD_TOKENS || m > WORD_TOKENS) return [[], []];
+  const L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = x[i][0] === y[j][0] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const keepX = new Uint8Array(n), keepY = new Uint8Array(m);
+  let common = 0;
+  for (let i = 0, j = 0; i < n && j < m;) {
+    if (x[i][0] === y[j][0]) { keepX[i] = keepY[j] = 1; if (/\w/.test(x[i][0])) common++; i++; j++; }
+    else if (L[i + 1][j] >= L[i][j + 1]) i++; else j++;
+  }
+  if (!common) return [[], []];
+  // Changed tokens as ranges; a blank between two changed tokens joins them; a range of blanks alone is no mark.
+  const ranges = (t, keep) => {
+    const out = [];
+    t.forEach(([s, at], k) => {
+      if (keep[k]) return;
+      const last = out.at(-1), gap = last && t.slice(last.k + 1, k).every(([w], q) => !keep[last.k + 1 + q] || /^\s+$/.test(w));
+      if (last && gap) { last.end = at + s.length; last.k = k; } else out.push({ start: at, end: at + s.length, k });
+    });
+    return out.filter((r) => /\S/.test(String(t === x ? a : b).slice(r.start, r.end))).map((r) => [r.start, r.end]);
+  };
+  return [ranges(x, keepX), ranges(y, keepY)];
+}
+
 // A file's "Viewed" mark is kept by its whole patch: its header (the blob ids on the index line, modes, renames,
 // "Binary files … differ") and every hunk line, with only the hunks' line numbers left out (the function after the
 // second @@ stays), so a push that merely moves the change keeps the mark and any other change to the file drops it.
