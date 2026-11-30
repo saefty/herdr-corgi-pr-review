@@ -83,7 +83,8 @@ got = models.harness_list()
 assert got[0] == {"value": "a/b/c", "label": "b/c", "description": "G", "price": [3.0, 15.0]}, got[0]
 assert got[1] == {"value": "d/e", "label": "d/e", "description": "G"}, got[1]
 assert models.short("a/b") == "a/b"
-assert models.harness_list() == [{"value": "a/x", "label": "a/x", "description": ""}] if False else True
+llm.config = lambda: {"harness": {"modelList": ["a/x"]}}  # no label: no description
+assert models.harness_list() == [{"value": "a/x", "label": "a/x", "description": ""}], models.harness_list()
 llm.config = lambda: {"harness": {"modelList": ["a/x", "b/y"], "label": "Gateway"}}
 assert models.harness_list() == [{"value": "a/x", "label": "a/x", "description": "Gateway"}, {"value": "b/y", "label": "b/y", "description": "Gateway"}]
 llm.config = lambda: {"harness": {"models": ["list-models"], "prefix": "g/"}}

@@ -100,7 +100,8 @@ All keys optional.
   "ledger": "~/.local/share/llm-usage",
   "sessionTitles": "~/path/to/titles.json",
   "host": "gitlab",
-  "harness": { "command": ["opencode", "run"], "timeout": 1800 }
+  "harness": { "command": ["opencode", "run", "--model", "{model}"], "timeout": 1800,
+               "modelList": [{ "id": "provider/model-a", "price": [3, 15] }, "provider/model-b"], "label": "Gateway" }
 }
 ```
 
@@ -117,12 +118,20 @@ All keys optional.
 - `host`: `"github"` or `"gitlab"`, for a remote whose name says nothing (a self-hosted GitLab). Known names
   (`github.com`, `gitlab.com`, `gitlab.*`) keep their host.
 - `sessionTitles`: a JSON file `{<Claude session id>: {title}}` with better titles for the "Mine" list.
+- `harness.command`: your own AI CLI, run instead of `claude -p` for the analysis, the reviewers, triage and fix
+  verification. The program and its fixed arguments: a list (`["opencode", "run"]`), or a string split at spaces
+  (`"opencode run"`; no shell and no quotes, so use the list for an argument with a space). `{model}` is replaced by
+  the picked model; the prompt goes to the command on stdin, and the command prints its answer (one JSON object
+  where the mod asks for one). Setup lists it as `harness`, finds it by its first argument, and counts it as the AI
+  program, so `claude` need not be installed when it is set. Unset: Claude Code, as before.
 - `harness.timeout`: seconds a harness run may take (default: the caller's own limit, 15 minutes for the analysis
   and 25 for a reviewer). A configured harness has no cost cap, so a slow CLI can be given more time.
-- `harness`: your own review CLI, as the program and its fixed arguments: a list (`["opencode", "run"]`), or a
-  string that is split at spaces (`"opencode run"`; no shell, no quotes: use the list for an argument with a space). Setup lists it as `harness`, finds it by
-  its first argument, and counts it as the AI program, so `claude` need not be installed when it is set. The calls
-  that run it are not wired yet.
+- `harness.modelList`: the models the pickers offer, each an id or `{"id", "price"}` with the price in USD per
+  million input and output tokens (`[3, 15]` or `{"input": 3, "output": 15}`). Without a price the run's cost
+  reads "price not reported".
+- `harness.models`, `harness.prefix`: instead of a list, a command (argv) that prints one model id per line; only
+  ids that start with `prefix` are offered.
+- `harness.label`: the description shown under each listed model.
 
 A harness runs without the limits a Claude Code run has: no read-only tool list, no network block and no
 cost cap. The reviewers, the analysis and fix verification then read, write and reach whatever your harness

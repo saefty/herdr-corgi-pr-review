@@ -11,7 +11,7 @@ Part of [Corgi](https://github.com/saefty/herdr-corgi), a set of Herdr mods that
 A Herdr mod for reviewing pull requests and merge requests next to your agents. A side panel shows the focused
 branch's diff (or any PR), lets you comment on lines and send the comments to the agent that wrote the code. A
 full-window review layout adds an AI analysis that walks you through the PR by risk and layer, reviewers (code
-review, security review, resilience; on Claude Code or a harness you configure) whose findings you can send to the
+review, security review, resilience, optionally Codex; on Claude Code or a harness you configure) whose findings you can send to the
 agent to fix and then verify, an architecture picture, a Security and a Resilience page, CI checks, related PRs,
 and go-to-definition in the diff. You comment as on GitHub or GitLab: a comment box under the line, pending
 comments as threads, and "Finish your review" posts one GitHub review, or on GitLab one discussion per comment plus
@@ -381,9 +381,10 @@ usage ledger of every LLM call; `dryRun` makes "Submit review" write the payload
 `pr-data/review-dry-run.json` instead of posting it. `host` (`"github"` or `"gitlab"`) names the host of a remote
 whose name says nothing, such as a self-hosted GitLab at `git.example.org`; `github.com`, `gitlab.com` and `gitlab.*`
 remotes are known without it.
-`harness` runs your own AI CLI instead of Claude Code, with
-`{model}` filled in and the prompt on its stdin, and `harness.modelList` names the models the pickers offer (an entry may carry
-`"price": [input, output]` per million tokens); `mods/pr-review/PROVIDERS.md` has the details.
+`harness.command` runs your own AI CLI instead of Claude Code, with `{model}` filled in and the prompt on its stdin;
+`harness.modelList` names the models the pickers offer (an entry may carry `"price": [input, output]` per million
+tokens), and `harness.timeout` gives a slow CLI more seconds. `mods/pr-review/PROVIDERS.md` lists every `harness.*`
+key.
 A harness runs without the limits a Claude Code run has: no read-only tool list, no network block and no
 cost cap. The reviewers, the analysis and fix verification then read, write and reach whatever your harness
 allows, in the PR's checkout. Use one whose own settings keep it read-only if you review code you don't trust.
