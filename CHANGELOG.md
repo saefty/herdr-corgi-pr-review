@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.1 (2026-12-01)
+
+### Fixes
+
+- review: keep the open layer when the PR head moved
+
 ## 0.16.0 (2026-12-01)
 
 ### Features
