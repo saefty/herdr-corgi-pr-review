@@ -47,8 +47,10 @@ setShared("pr-review.contexts", {
   sessions ("Mine").
 - **show / reveal**: lists and "in progress" show only the contexts the view shows. A picked PR the view hides
   gets a banner with "Switch to <label>" (when `reveal` is set).
-- **Clones**: an existing clone is looked for under every context's `cloneRoot` and the `cloneRoot` setting; a new
-  one goes to the PR's context's `cloneRoot`, else the setting.
+- **Clones**: an existing clone is looked for under every context's `cloneRoot`, the `cloneRoot` setting and the
+  folder a person chose for that repository with "Choose folder…" (shared `review.cloneRoots`, newest 50 repos). A
+  new clone goes into the chosen folder for that repository, else the PR's context's `cloneRoot`, else the setting.
+  The configured folders stay as fallbacks.
 
 ## 2. What pr-review publishes
 
@@ -60,10 +62,13 @@ setShared("pr-review.contexts", {
 | `review.meta` | `{url, pending, model, busy, error, shown: {model, cost, exact, mergeRisk, effort}}` | the analysis state and the pending comment count, for the bar |
 | `review.layout` | `"review"` or `"pr-review"` | the review layout's name (`"pr-review"` when another layout already had the name `review`) |
 | `review.worktree` | `{url, head, path}` | the checkout of the PR head |
+| `review.cloneRoots` | `{"<owner>/<repo>": "<parent folder>"}`, newest 50 repositories | a folder picked with "Choose folder…" for that repository's clone; it is the first folder the clone check searches and where the clone goes |
 | `review.mini` | `{kind: "review" \| "explore", head, title, repo, url, mark: {glyph, word, color, security, words} \| null, open, run: "running" \| "done" \| "failed" \| null}` or `null` | the minimized entry as data, for a bar that draws it itself (props `headless`); written by the `mini` part when it changes |
+| `review.cleanupDay` | `"2026-11-26"`, the local day | when the panel claims the day's clone cleanup, once. `pr-data/cleanup.json` keeps the same day for a restart |
 | `pr-review.setup` | `{at, os, found: {program: path \| null}, auth: {gh, claude}}` | after a Setup check |
 
 **A frame that threw** is kept in `pr-data/render-errors.jsonl`: one JSON line per distinct failure, `{at, url, head, tab, page, step, part, props, error, stack}`, the newest 50, and a repeat of the last line with the same `part` is not written again. `part` is the copy that drew the frame (`panel` for the main copy), and `props` is that copy's `props()`, cut to 200 chars. Herdr's banner names no exception, and `herdr-app status` reports files and mods, never frames, so this is where a broken frame says what it was drawing.
+**The clones this mod made** are recorded in `pr-data/clones.json`: `{"<owner>/<repo>": {"path": "/abs/clone", "at": 1795000000, "used": 1795600000}}`, epoch seconds, newest 200 repositories. `at` is when the clone was made, `used` when a checkout last used it, and only a clone `worktree.py` reports as `created` is added: a clone of the person's that the review found is never recorded, because only a clone this mod made may be removed. `cleanup.py check` lists what may go, with the reason for each one it keeps. `cleanup.py apply` removes them, and `apply --repo <owner/repo>` narrows to one repository. Both take the clone roots as repeated `--root` and Herdr's worktrees folder as `--worktrees`.
 
 **Draw the minimized entry in your own bar**: keep the `mini` part in the layout with props `{"part": "mini", "headless": true}`
 in a block of 0 px (it draws nothing, but takes Go to's `pr.goto` and writes `review.mini`), draw `review.mini`, and
@@ -110,7 +115,9 @@ All keys optional.
 - `language`: what the AI writes in (analysis, reviewer verdicts, fix checks) and asks your agent to answer in.
   Prompts are English either way. Default English.
 - `cloneRoot`: where clones go when no context says otherwise. Default `~/code`; for example `"~/Work/Claude"`.
-  The checkouts made from a clone (the review's, a fix agent's) are not kept there but in Herdr's folder for
+  A folder picked with "Choose folder…" beside "Clone to …" wins for that repository alone and is remembered in
+  shared `review.cloneRoots` (`{ "<owner>/<repo>": "<parent folder>" }`, newest 50). The configured roots stay as
+  fallbacks. The checkouts made from a clone (the review's, a fix agent's) are not kept there but in Herdr's folder for
   worktrees (`worktrees.directory` in Herdr's `settings.json`, default `~/.herdr/worktrees`).
 - `globalRules`: conventions every PR is checked against, next to the repo's own CLAUDE.md, AGENTS.md,
   CONTRIBUTING.md, `.github/*instructions*.md` and ADRs.

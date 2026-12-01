@@ -28,7 +28,7 @@ import { highlightJob, highlightStep, highlightLines, langOf, firstLineOf, color
 import { lookup, warm, contents, where, setTrusted } from "./defs.js";
 import { recommendModel, tierSteps } from "./pr.js";
 import { diffRows, hunksOf, selection, uiLine, lineKey, rangeOf, MODELS, tierOf, codeModel, priceOf, reviewRequest, mapReview, suspectComment, stepKey, fileRows, fileTree, atLine, splitPatch, withSecurity, securityStart, fileKey, keepViewed, nextUnviewed, actionsJob, failedLog, ciPrompt, linePairs, wordDiff } from "./pr.js";
-import { ghTarget, lowValue, markReviewed, sinceBase, verifyCandidates, applyVerification, blastArch, preMergeChecks, mergeBlockers, triageOf, headMoved, checkoutAbandoned } from "./pr.js";
+import { ghTarget, lowValue, markReviewed, sinceBase, verifyCandidates, applyVerification, blastArch, preMergeChecks, mergeBlockers, triageOf, headMoved, checkoutAbandoned, cloneRootsFor, clonesDoc, withClone } from "./pr.js";
 import { diffLines, inDiff, ghReview, lineThreads, suggestionBlock, buildReview, layoutPlan, specElements, diagramsState, codeOf, isStale } from "./pr.js";
 import { wheelStep, foldOnOpen, allocate, recenter, hsVisible, pastTop } from "./views.js";
 import { worst, byFocus, layerAccess, analysisAge, stateHints, noteRule, mergeGroups, mergeFirst, mergeHeld, runLabel, byCause, sessionCost, sessionDir, fixEstimate, fixCostLine } from "./views.js";
@@ -280,13 +280,18 @@ export function renderKeys() {
       h_flex().gap(10).items_center().child(h_flex().w(74).flex_none().gap(3).children(k.split(" ").map((x) => kbd(t, x)))).child(div().text_color(t.muted).child(what))));
 }
 
-// A small menu (props {part: "cmenu", key, items: [[label, danger, command?]]}): an item runs pr-review.<command>, or
-// for a comment card's "⋯" pr-review.cmenu:<index>|<card key>, in the review copy.
+// A small menu (props {part: "cmenu", key, title?, items: [[label, danger, command?, why?]]}): an item runs
+// pr-review.<command>, or for a comment card's "⋯" pr-review.cmenu:<index>|<card key>, in the review copy. `title` is
+// one muted line above the items; `why` is a second, muted line on an item that does nothing when clicked (the clones
+// cleanup.py keeps, and the reason).
 export function renderCardMenu() {
-  const t = theme(), { key, items = [], overlay } = props();
+  const t = theme(), { key, items = [], title, overlay } = props();
   return v_flex().id("rv-cmenu").size_full().p(4).gap(1).bg(t.popover).text_color(t.foreground).text_size(TYPE.body)
-    .children(items.map(([label, danger], k) => div().id(`rv-cm-${k}`).px(10).py(5).rounded(5).cursor_pointer().hover((s) => s.bg(t.hover))
-      .text_color(danger ? t.ansi1 : t.foreground).on_click(() => { run(`pr-review.${items[k][2] ?? `cmenu:${k}|${key}`}`); closeOverlay(overlay); }).child(label)));
+    .when(Boolean(title), (e) => e.child(div().px(10).pt(6).pb(4).text_size(TYPE.small).whitespace_normal().text_color(t.muted).child(title)))
+    .children(items.map(([label, danger, cmd, why], k) => div().id(`rv-cm-${k}`).px(10).py(5).rounded(5).cursor_pointer().hover((s) => s.bg(t.hover))
+      .text_color(danger ? t.ansi1 : t.foreground).on_click(() => { run(`pr-review.${cmd ?? `cmenu:${k}|${key}`}`); closeOverlay(overlay); })
+      .child(div().truncate().child(label))
+      .when(Boolean(why), (e) => e.child(div().text_size(TYPE.small).line_height(1.4).whitespace_normal().text_color(t.muted).child(why)))));
 }
 
 // The title bar of the floating agent terminal (props {part: "agentbar", title}): drag it, close it.
@@ -497,7 +502,7 @@ export const ReviewMode = {
     this.pageScrolls = Object.fromEntries(PAGES.map(([k]) => [k, ScrollHandle.new()])); // the right pane's pages (page-part:<name>)
     this.order = "reading"; this.flowSel = null;
     this.page = "overview"; this.archMode = "diff"; this.fold = { summary: true, blockers: true, checks: false }; this.blastOpen = false;
-    this.ctx = null; this.since = null; this.sinceOn = false; this.lastReviewed = null; this.verifyBusy = false;
+    this.ctx = null; this.needCloneRoots = null; this.since = null; this.sinceOn = false; this.lastReviewed = null; this.verifyBusy = false;
     this.find = { list: [], runs: {}, status: {}, reports: {} };
     // Reviewer runs and the fixing agent's reports land in pr-data/findings: follow that folder.
     cx.spawn(async (cx) => {
@@ -621,6 +626,7 @@ export const ReviewMode = {
     else if (name === "explore") startExplore(arg || null);
     else if (name === "explore-min") this.minimizeExplore(); // the Explore bar's "Minimize"
     else if (name === "explore-open") this.openExploration(arg, cx);
+    else if (name === "clone-folder") this.setCloneRoot(arg, cx); // clone-folder:<path>: the same as Choose folder… after its dialog (a script)
     else if (name === "trust-repo") { // the explored repo, or the folder when it has no github.com remote
       const key = this.ex?.repo ? "pr-review.trustedRepos" : "pr-review.trustedRoots", v = this.ex?.repo ?? this.ex?.root;
       if (v) setShared(key, [v, ...(shared(key) ?? []).filter((x) => x !== v)].slice(0, 200));
@@ -852,6 +858,22 @@ export const ReviewMode = {
     this.note = text; cx.notify(); return true;
   },
 
+  // "Choose folder…" beside "Clone to …": where this repository's clone goes from now on. It only remembers the
+  // folder and asks worktree.py again without --clone, so the banner names the exact destination; the pill clones.
+  chooseCloneRoot(cx) {
+    cx.spawn(async (cx) => { const dir = await pickFolder({ prompt: "Folder for the repository clone" }); if (dir) this.setCloneRoot(dir, cx); });
+  },
+  // What the chooser does with the folder, and `pr-review.clone-folder:<path>` for a script (no dialog to drive).
+  // Kept for this repo alone, newest 50 repositories; the configured roots stay as fallbacks (cloneRootsFor).
+  setCloneRoot(dir, cx) {
+    const repo = this.prSel?.repo;
+    if (!repo || !dir) return cx.notify();
+    const rest = Object.entries(shared("review.cloneRoots") ?? {}).filter(([r]) => r !== repo);
+    setShared("review.cloneRoots", Object.fromEntries([[repo, dir], ...rest].slice(0, 50)));
+    this.makeWorktree(cx); // no --clone: need_clone is the folder the pill would clone into
+    cx.notify();
+  },
+
   makeWorktree(cx, clone = false) {
     const url = this.prSel.url, want = this.prSel.headSha ?? null, job = `${url}|${want}|${clone}`;
     if (this.wtIn === job) {
@@ -873,7 +895,10 @@ export const ReviewMode = {
     this.cloning = clone; this.checkout = { busy: true }; // shown at the top of the Analysis tab (stateHints)
     this.wtIn = job; this.wtAt = Date.now();
     cx.spawn(async (cx) => {
-      const roots = C.cloneRoots(ctxDoc(), this.ctxId(), this.cfg?.cloneRoot ?? "~/code").flatMap((d) => ["--root", d.replace(/^~(?=\/|$)/, home())]);
+      // The parent a person picked for this repo goes first: a new clone lands there, and the configured roots stay
+      // as fallbacks for an existing clone. Read by repo, so another repo's choice never follows this PR.
+      const order = cloneRootsFor(this.prSel.repo, shared("review.cloneRoots") ?? {}, C.cloneRoots(ctxDoc(), this.ctxId(), this.cfg?.cloneRoot ?? "~/code"));
+      const roots = order.flatMap((d) => ["--root", d.replace(/^~(?=\/|$)/, home())]);
       const env = this.ctxEnv(this.ctxId()), argv = [...env, "python3", `${appHome()}/mods/pr-review/worktree.py`, url, ...roots, "--worktrees", await this.wtDir(), ...local, ...(clone ? ["--clone"] : [])];
       // The checkout from last time still at this head (its HEAD file says so): no fetch, no checkout. A new head
       // (checkHead) comes back here with another sha and runs worktree.py.
@@ -883,7 +908,7 @@ export const ReviewMode = {
       if (this.wtIn === job) { this.wtIn = null; this.wtAt = null; }
       this.cloning = false; this.checkout = null;
       if (this.prSel?.url !== url) return;
-      if (r.code === 3) { this.needClone = JSON.parse(r.stdout).need_clone; this.loadContext(cx); cx.notify(); return; }
+      if (r.code === 3) { const n = JSON.parse(r.stdout); this.needClone = n.need_clone; this.needCloneRoots = n.roots ?? []; this.loadContext(cx); cx.notify(); return; }
       this.needClone = null;
       if (r.code !== 0) { this.checkout = { error: r.stderr.trim().slice(0, 200) }; cx.notify(); return; }
       const w = JSON.parse(r.stdout);
@@ -891,6 +916,9 @@ export const ReviewMode = {
       this.worktree = { url, head: w.head, path: w.path };
       putShared("review.worktree", this.worktree);
       this.resolveLogin(cx);
+      // The registry cleanup.py reads: only a clone worktree.py made in this run adds a repository, and only an entry
+      // that already names this clone (so the mod made it) is refreshed. A failed write never breaks the checkout.
+      this.rememberClone(w.clone ?? null, w.created === true).catch(() => null);
       this.applyTrust();
       if (this.pendingRun) { this.pendingRun = false; this.loadAi(cx, "run"); }
       const queued = this.pendingReviewer; this.pendingReviewer = null;
@@ -901,6 +929,23 @@ export const ReviewMode = {
       this.loadSince(cx); this.loadContext(cx); this.loadInfra(cx);
       cx.notify();
     });
+  },
+
+  // pr-data/clones.json: the clones this mod made, by repository, so cleanup.py can remove them once they are idle
+  // ({repo: {path, at, used}}, epoch seconds; newest 200 repositories). A clone found at a person's own checkout is
+  // not recorded (pr.js withClone), because only a clone the mod made may go. A stale write means another copy wrote
+  // first, so this one reads the file again; a write that still fails is dropped and the checkout goes on.
+  async rememberClone(path, created) {
+    const repo = this.prSel?.repo;
+    if (!repo) return;
+    const file = `${appHome()}/pr-data/clones.json`;
+    for (let k = 0; k < 2; k++) {
+      const before = await readTextFile(file).catch(() => null), doc = clonesDoc(before);
+      const next = withClone(doc, { repo, path, now: Date.now(), created });
+      if (next === doc) return;
+      try { await writeTextFile(file, `${JSON.stringify(next, null, 1)}\n`, before); return; }
+      catch { if (k) return; } // a file changed under the write: once more, from what is there now
+    }
   },
 
   // What changed since the head you last reviewed (worktree.py since: git in the checkout, no LLM). The Files tab
@@ -6251,7 +6296,8 @@ export const ReviewMode = {
           .when(Boolean(this.worktree?.path) && !this.trustedPr() && !this.trustAsked(), (e) => e.child(this.trustPrompt(t)))
           .when(Boolean(this.needClone), (e) => e.child(h_flex().flex_none().px(14).py(8).gap(10).items_center().bg(t.ansi3 + "1c").border_b(1).border_color(t.border).text_size(TYPE.small)
             .child(div().flex_1().min_w(0).whitespace_normal().child(`No local clone of ${target.repo ?? "this repo"}: reviewers, whole files, definitions and the AI analysis need one. The diff works without.`))
-            .child(pill("rv-clone", t, this.cloning ? "Cloning…" : `Clone to ${this.needClone.replace(home(), "~")}`, (_e, cx) => { if (!this.cloning) { this.makeWorktree(cx, true); cx.notify(); } }, false, t.foreground).tooltip("Clone the repository once, so the PR head can be checked out for reviewers and go-to-definition"))))
+            .child(pill("rv-clone", t, this.cloning ? "Cloning…" : `Clone to ${this.needClone.replace(home(), "~")}`, (_e, cx) => { if (!this.cloning) { this.makeWorktree(cx, true); cx.notify(); } }, false, t.foreground).tooltip(`Clone the repository once, so the PR head can be checked out for reviewers and go-to-definition. No clone was found in ${(this.needCloneRoots ?? []).map((d) => d.replace(home(), "~")).join(", ") || "the configured folders"}; cloneRoot in pr-review.config.json may take a list, and Choose folder… picks another parent for this repository.`))
+            .child(pill("rv-clone-pick", t, "Choose folder…", (_e, cx) => this.chooseCloneRoot(cx)).tooltip(`Pick the folder where ${target.repo ?? "this repository"} is cloned. The review remembers it for this repository. The folders in pr-review.config.json stay as fallbacks.`))))
 
           .when(listShown, (e) => e.child(div().id(`${listId}-wrap`).flex_1().min_h(0).relative().when(held, (x) => x.opacity(0)).on_size_change((size) => { this.listH = size.height; })
 
