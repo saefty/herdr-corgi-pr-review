@@ -1,5 +1,74 @@
 # Changelog
 
+## 0.15.0 (2026-12-01)
+
+### Features
+
+- review: the busy line says how long the run has been going
+- setup: support GitLab and a custom AI harness as one-of groups
+- host: read the git host from a remote or a link
+- gitlab: list a project's merge requests and read their diff
+- gitlab: show a merge request's line comments and threads
+- gitlab: read a merge request's head, a file at it, and the project's visibility
+- worktree: check out a merge request's head
+- gitlab: a space's branches ask glab
+- gitlab: post a review as discussions and a summary note
+- harness: run the configured harness and offer its models
+- review: offer the configured models to each reviewer
+- harness: let a listed model carry its price
+- review: name the code reviewer after the work, not Claude
+- review: keep a file's Viewed mark while its diff stays the same across pushes
+- review: J/K step through files and V marks a file viewed and opens the next one
+- review: open a failed CI check's failed steps and log, copy it or send it to the PR's agent
+- review: mark the changed words of a changed line pair in the review and the panel
+- editor: offer Power Tools' File Editor first when it is installed and open the file at its line there
+- review: draw made-up repo, branch, title and author names while names.hidden is on
+
+### Fixes
+
+- run: a run whose process is gone is not still running
+- llm: say what the harness said when a run fails
+- review: the busy line's wait hint names no harness on a Claude run
+- setup: re-check when the cached result lacks a listed program
+- setup: list a satisfied group's other member as not installed
+- setup: show a row the last check missed as not checked
+- related: read a merge request's context without gh
+- analysis: read a merge request's title and body without gh
+- host: a link names its host, and a remote may be named in the config
+- space: ask gh only for GitHub repos, and keep the list when one repo fails
+- worktree: clone a GitHub repo through gh again; git clone only for GitLab
+- gitlab: ask a self-hosted GitLab, and say when glab is missing
+- host: the config's host names only a remote whose name says nothing
+- ui: say the host, not GitHub, where either works
+- host: a link names its host, also where a review is posted
+- review: name the PR's own host where a comment goes or comes from
+- review: keep a harness-only model list
+- review: never run a stored model the list no longer holds
+- analysis: give the analysis the time a harness needs
+- review: keep Claude's names on the default path
+- harness: say a harness runs without Claude's limits, and pass the prompt on stdin
+- harness: read harness.command as a list or a string, as Setup does
+- analysis: keep the Claude analysis at 15 minutes; a harness takes harness.timeout
+- review: key a Viewed mark by SHA-256 of the whole patch, blob ids and modes included
+
+### Other
+
+- docs(readme): the minimized Explore entry with one frame
+- docs: add contributing guide, agent guide and PR template
+- docs(github): add issue forms for bugs and ideas
+- docs(gitlab): glab in the requirements, the host setting, and what GitLab reads
+- docs(gitlab): say how a review is posted to GitLab
+- docs(programs): say which programs are required, and that reviewers use a plain prompt
+- docs(hosts): name both hosts and the harness
+- docs(harness): every harness.* key, no "not wired yet", and a real assert in test_harness
+- docs(review): reading keys, Viewed across pushes, changed words, failed CI logs, File Editor and Hide names
+- Merge branch 'feat/run-state'
+- Merge branch 'feat/gitlab-read'
+- Merge branch 'feat/gitlab-post'
+- Merge branch 'feat/harness'
+- Merge branch 'feat/review-ux'
+- docs(agents): read Behavior to preserve first, keep gh logged out in test windows
+
 ## 0.14.0 (2026-11-16)
 
 ### Features
