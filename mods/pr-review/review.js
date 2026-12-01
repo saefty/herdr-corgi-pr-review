@@ -13,6 +13,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, TextView, v_virtual_list, VirtualListScrollHandle, ScrollHandle, Textarea, TextareaState, Input, InputState, HoverCard } from "gpui-base";
 import { exec, hc, run, focused, pickFolder, theme, settings, readTextFile, writeTextFile, shared, setShared, appHome, nextCommand, watchFolder, openOverlay, closeOverlay, props, home, placement } from "herdr";
 import { spaces, agents, terminals, watch } from "./live.js";
+import { shownName } from "./names.js";
 import { hostOfLink, parseLink } from "./host.js"; // never straight from Herdr (live.js says why)
 import { parseReports, findingStatus, mergeFindings, findingCounts, countLine, runsOf, fixPrompt, hash, touchReview, expireReviews, resumeFields, itemKeys, expandTabs, tokenAt } from "./pr.js";
 import * as C from "./context.js";
@@ -23,10 +24,10 @@ import { withProof, PROOF_WORDS } from "./pr.js"; // Verify with an agent
 import { SOURCE as MD_SOURCE } from "./markdown.js";
 import { overviewMd, findingMd, findingsMd, layerMd, architectureMd, securityMd, verifyContextMd, resilienceMd } from "./markdown.js"; // Copy this page as Markdown
 import { mdParts, mdJoin, mdHead, mdLines, codeStats } from "./markdown.js"; // its preview: the text in sections, the code context counted
-import { highlightJob, highlightStep, highlightLines, langOf, firstLineOf, colors, renderLine, refAt } from "./syntax.js";
+import { highlightJob, highlightStep, highlightLines, langOf, firstLineOf, colors, renderLine, renderMarked, refAt } from "./syntax.js";
 import { lookup, warm, contents, where, setTrusted } from "./defs.js";
 import { recommendModel, tierSteps } from "./pr.js";
-import { diffRows, hunksOf, selection, uiLine, lineKey, rangeOf, MODELS, tierOf, codeModel, priceOf, reviewRequest, mapReview, suspectComment, stepKey, fileRows, fileTree, atLine, splitPatch, withSecurity, securityStart } from "./pr.js";
+import { diffRows, hunksOf, selection, uiLine, lineKey, rangeOf, MODELS, tierOf, codeModel, priceOf, reviewRequest, mapReview, suspectComment, stepKey, fileRows, fileTree, atLine, splitPatch, withSecurity, securityStart, fileKey, keepViewed, nextUnviewed, actionsJob, failedLog, ciPrompt, linePairs, wordDiff } from "./pr.js";
 import { ghTarget, lowValue, markReviewed, sinceBase, verifyCandidates, applyVerification, blastArch, preMergeChecks, mergeBlockers, triageOf } from "./pr.js";
 import { diffLines, inDiff, ghReview, lineThreads, suggestionBlock, buildReview, layoutPlan, specElements, diagramsState, codeOf, isStale } from "./pr.js";
 import { wheelStep, foldOnOpen, allocate, recenter, hsVisible, pastTop } from "./views.js";
@@ -113,7 +114,7 @@ const fileOf = (patch, path) => {
 };
 // The items that start a card under a line: side by side they carry the mark of their half (item).
 const SIDE_HEAD = new Set(["find", "ch", "gh", "compose", "sug", "def", "hidden"]);
-const KEYS_POP = { width: 340, height: 330 }; // the "?" popup: sized to its rows and the last line
+const KEYS_POP = { width: 400, height: 390 }; // the "?" popup: sized to its rows and the last line
 const COMPOSE = 168; // the composer row: header + a fixed-height textarea (the list needs every row's height up front)
 const progressFile = () => `${appHome()}/pr-data/review-progress.json`; // per PR: progress and where you were (bounded)
 const MAX_PROGRESS = 100;
@@ -267,7 +268,7 @@ export function renderKeys() {
   return v_flex().id("rv-keys-pop").size_full().p(12).gap(7).bg(t.popover).text_color(t.foreground).text_size(TYPE.body)
     .child(div().font_semibold().child("Keyboard shortcuts"))
     .child(div().pb(2).text_size(TYPE.small).whitespace_normal().child("Click a line number or press c to comment; shift-click for a range."))
-    .children([["j k", "next / previous file (Analysis tab: layer)"], ["n p", "next / previous hunk"], ["c", "comment on the selected line"], ["a x", "add the open AI note as a comment / hide it"],
+    .children([["j k", "next / previous file (Analysis tab: layer)"], ["J K", "next / previous file, from either tab"], ["v", "mark viewed and go to the next file"], ["n p", "next / previous hunk"], ["c", "comment on the selected line"], ["a x", "add the open AI note as a comment / hide it"],
       ["⌘ click", "go to definition"], ["⌘ ↩", "add the comment (in the composer)"], ["Esc", "close composer or popover, else back"]].map(([k, what]) =>
       h_flex().gap(10).items_center().child(h_flex().w(74).flex_none().gap(3).children(k.split(" ").map((x) => kbd(t, x)))).child(div().text_color(t.muted).child(what))));
 }
@@ -365,7 +366,7 @@ export function renderMini(run = null) {
   if (!pr) return div();
   const open = (shared("review.open") ?? []).find((r) => r.url === pr.url); // the review's own count, as the panel shows it
   // A small chip, so it covers little of what is under it: the PR number, its full title in the tooltip.
-  const shell = miniShell(t, `${pr.repo ?? ""}#${pr.number ?? ""} ${pr.title ?? ""}`);
+  const shell = miniShell(t, `${shownName(shared("names.hidden") === true, "repo", pr.repo ?? "")}#${pr.number ?? ""} ${pr.title ?? ""}`);
   return miniButtons(t, shell.el
     .child(div().flex_none().font_semibold().child(`Review #${pr.number ?? ""}`))
     .when(Boolean(pr.title) && !shell.vertical, (e) => e.child(div().flex_none().max_w(220).truncate().text_color(t.muted).child(pr.title)))
@@ -670,6 +671,10 @@ export const ReviewMode = {
         this.showDetails({ id: n.id, label: n.label ?? n.id, group: (this.ai.arch.groups ?? []).find((g) => g.id === n.group)?.label, at: n.at ?? n.evidence, kind: "node", description: n.description }, `arch:${n.id}`, cx, false, true); }
     }
     else if (name === "order") { if (arg === "reading" || arg === "risk") { this.order = arg; this.cur = 0; } }
+    // Reading keys for keys.json: never while a text field of the review has the keyboard (its letters are text).
+    else if (name === "file-next" || name === "file-prev") { if (!this.typing) this.fileStep(name === "file-next" ? 1 : -1); }
+    else if (name === "viewed-next") { if (!this.typing) this.viewedNext(cx); }
+    else if (name === "ci-log") { const c = this.checksNow().find((x) => x.ci && (x.name === arg || x.name === `CI: ${arg}`)); this.tab = "steps"; this.page = "overview"; this.rulesOpen = true; if (c) { this.ciShow(c, cx, this.ciOpen !== c.name); this.pagePart("main", cx); } } // ci-log:<check>: its row's click
     else if (name === "viewed") { if (this.patch?.some((f) => f.path === arg)) this.toggleSeen(arg, cx); } // viewed:<path>: a click on that file's "Viewed" box
     else if (name === "minimize") minimize();
     // The same as their clicks: "Run review" (the reviewers popup), the composer's "Start a review / Add review
@@ -714,10 +719,13 @@ export const ReviewMode = {
     if (!url || !this.patch) return;
     // Herdr stops a script slice after ~50 ms ("interrupted"): a big PR's hunks are made file by file, with a pause
     // (a timer, so a fresh slice) every 12 ms; the same ids and aliases as hunksOf over the whole patch.
-    const patch = this.patch, hunks = [], fileHunks = new Map();
+    const patch = this.patch, hunks = [], fileHunks = new Map(), saved = this.resumeOf(url), keys = new Map();
     this.hunks = null; // until they match this patch (loadAi reuses them)
+    const wasSeen = new Set((await saved).seen ?? []);
+    if (this.patch !== patch) return;
     let t = Date.now();
     for (const f of patch) {
+      if (wasSeen.has(f.path)) keys.set(f.path, fileKey(f)); // a viewed file's key, in the same slices as its hunks
       const hs = hunksOf([f]).map((h, i) => ({ ...h, alias: `h${hunks.length + i + 1}`, rows: diffRows(h.lines) }));
       hunks.push(...hs);
       if (hs.length) fileHunks.set(f.path, hs);
@@ -728,7 +736,10 @@ export const ReviewMode = {
     const p = await this.resumeOf(url);
     this.resumeIn = null; // a later load (a new head) reads what was saved since
     if (this.patch !== patch) return;
-    this.prog = { visited: new Set(p.visited ?? []), checked: p.checked ?? {}, handled: p.handled ?? {}, seen: new Set(p.seen ?? []) };
+    // A file's mark holds while its diff is the one it was ticked on (pr.js keepViewed): after a push, the files whose
+    // change is another one are to be read again.
+    const kept = keepViewed(p.seen ?? [], p.seenKeys ?? null, keys);
+    this.prog = { visited: new Set(p.visited ?? []), checked: p.checked ?? {}, handled: p.handled ?? {}, seen: new Set(kept.seen), keys: kept.keys };
     this.collapsed = new Set([...this.prog.seen, ...foldOnOpen(this.patch)]);
     this.takeResume(url, p);
     this.hunks = hunks; this.fileHunks = fileHunks;
@@ -906,7 +917,7 @@ export const ReviewMode = {
   saveProgress(cx) {
     const url = this.prSel?.url, p = this.prog;
     if (!url) return;
-    const value = { visited: [...p.visited], checked: p.checked, handled: p.handled, seen: [...p.seen], ui: this.uiState(), at: Date.now() };
+    const value = { visited: [...p.visited], checked: p.checked, handled: p.handled, seen: [...p.seen], seenKeys: Object.fromEntries([...p.seen].filter((x) => p.keys?.[x]).map((x) => [x, p.keys[x]])), ui: this.uiState(), at: Date.now() };
     cx.spawn(async (cx) => {
       try {
         for (let attempt = 0; ; attempt++) {
@@ -1764,6 +1775,18 @@ export const ReviewMode = {
     const path = paths[paths.indexOf(this.fileFocus) + dir] ?? paths[0];
     if (path) { this.fileFocus = path; this.scrollTo("files", path); }
   },
+  // J / K (and pr-review.file-next / file-prev): the next or previous file in the Files tab, from either tab.
+  fileStep(dir) { this.tab = "files"; this.page = null; this.goFile(dir); if (this.fileFocus) this.unfold(this.fileFocus); },
+  // V (and pr-review.viewed-next): the file you are in is viewed (it is not unticked), and the next one not viewed opens.
+  viewedNext(cx) {
+    const paths = this.shown().patch.map((f) => f.path), here = this.fileFocus ?? this.byId?.get(this.focusHunk)?.path ?? paths[0];
+    if (!here) return;
+    if (!this.prog.seen.has(here)) this.toggleSeen(here, cx);
+    const next = nextUnviewed(paths, here, this.prog.seen);
+    this.tab = "files"; this.page = null;
+    if (!next) { this.note = "Every file is viewed."; return; }
+    this.fileFocus = next; this.unfold(next); this.scrollTo("files", next);
+  },
 
   // ---- the diff as list items (one virtual list per tab)
 
@@ -2063,7 +2086,7 @@ export const ReviewMode = {
 
   toggleSeen(path, cx) {
     if (this.prog.seen.has(path)) { this.prog.seen.delete(path); this.collapsed.delete(path); }
-    else { this.prog.seen.add(path); this.collapsed.add(path); }
+    else { this.prog.seen.add(path); this.collapsed.add(path); (this.prog.keys ??= {})[path] = fileKey(this.patch?.find((f) => f.path === path)); }
     this.saveProgress(cx);
   },
 
@@ -2874,6 +2897,8 @@ export const ReviewMode = {
       const d = k === "j" ? 1 : -1;
       if (this.tab === "steps") this.goStep(this.cur + d, cx); else this.goFile(d);
     }
+    else if (k === "shift-j" || k === "shift-k") this.fileStep(k === "shift-j" ? 1 : -1);
+    else if (k === "v" || k === "shift-v") this.viewedNext(cx);
     else if (k === "n" || k === "p") this.goHunk(k === "n" ? 1 : -1, cx);
     else if (k === "c") this.openComposer(cx, null, true);
     else if (k === "shift-/" || e.key === "?") this.command("keys", cx);
@@ -3201,7 +3226,7 @@ export const ReviewMode = {
         .children(meta.stack.flatMap((p, k) => [...(k ? [div().child("→")] : []), p.self ? div().font_semibold().text_color(t.foreground).child(`#${p.number}`)
           : div().id(`rv-bar-stack-${p.number}`).tooltip(`Open #${p.number}${p.title ? ` ${p.title}` : ""} in its own review`).text_color(t.accent).cursor_pointer().hover((s) => s.underline())
             .on_mouse_down("left", stop).on_click(() => run(`pr-review.stack:${p.url}`)).child(`#${p.number}`)]))))
-      .when(Boolean(pr), (e) => e.child(div().id("rv-bar-repo").tooltip("Repository and PR number").flex_none().text_size(TYPE.small).text_color(t.muted).child(`${pr.repo ?? ""}#${pr.number ?? ""}`))
+      .when(Boolean(pr), (e) => e.child(div().id("rv-bar-repo").tooltip("Repository and PR number").flex_none().text_size(TYPE.small).text_color(t.muted).child(`${shownName(shared("names.hidden") === true, "repo", pr.repo ?? "")}#${pr.number ?? ""}`)) // Hide names (names.js)
         .child(badge(t, `PR ${pr.state ?? "?"}`, t[{ open: "ansi2", draft: "dim", merged: "ansi5", closed: "ansi1" }[pr.state]] ?? t.dim).id("rv-bar-state").tooltip("The PR's state on GitHub"))
         .when(C.tagged(ctxDoc()), (e) => e.child(badge(t, C.labelOf(ctxDoc(), prCtx(pr)), C.colorOf(ctxDoc(), prCtx(pr), t)).id("rv-bar-ctx").tooltip("The context this PR belongs to"))))
       .when(selected > 0, (e) => e.child(div().id("rv-bar-fixsel").tooltip("Fix everything selected, comments and findings, with one agent; a preview first. A sub-agent works on its own branch and never pushes").flex_none().px(14).h(32).flex().items_center().rounded(7).bg(t.accent).text_color(t.accent_foreground)
@@ -3375,7 +3400,55 @@ export const ReviewMode = {
     else if (r.kind === "verify") this.tab = "findings";
     else if (r.kind === "overlap" && r.url) this.openRelated({ url: r.url }, cx);
     else if (r.kind === "resilience") { this.page = "res"; this.resOpen = r.path; }
+    else if (r.kind === "ci") { this.page = "overview"; const c = this.checksNow().find((x) => x.ci && x.ok === false); if (c) this.ciShow(c, cx, !this.ciOpen); }
     else { this.page = "overview"; this.rulesOpen = true; }
+  },
+
+  // A failed CI check's log (the Overview's rules and checks): open shows it under its row. A GitHub Actions run's
+  // failed log is read once (gh run view --log-failed) and kept in pr-data/cache/cilog-<run>.txt; any other check
+  // (GitLab, another CI) only opens at its link. Nothing goes anywhere without a click.
+  ciShow(r, cx, open) {
+    this.ciOpen = open ? r.name : null;
+    const job = actionsJob(r.link), logs = (this.ciLogs ??= new Map());
+    if (!open || !job || logs.has(job.run)) return;
+    logs.set(job.run, { busy: true });
+    cx.spawn(async (cx) => {
+      const file = `${cacheDir()}/cilog-${job.run}.txt`;
+      let out = await readTextFile(file).catch(() => null), error = null;
+      if (out === null) {
+        const res = await exec("gh", ["run", "view", job.run, "--repo", job.repo, "--log-failed"], { timeout: 60000 }).catch((e) => ({ code: 1, stderr: String(e) }));
+        if (res.code === 0) { out = res.stdout; await writeTextFile(file, out, null).catch(() => null); }
+        else error = String(res.stderr || "gh run view failed").trim().split("\n")[0].slice(0, 200);
+      }
+      // Parsed here, not in a render: a failed log can be long.
+      const byCheck = {};
+      try { if (out !== null) for (const c of this.checksNow().filter((x) => x.ci && x.ok === false && actionsJob(x.link)?.run === job.run)) byCheck[c.name] = failedLog(out, c.name.replace(/^CI: /, "")); } catch (e) { error = String(e).slice(0, 200); }
+      logs.set(job.run, error ? { error } : { byCheck });
+      cx.notify();
+    });
+  },
+  // Under the "CI check is failing" row of Before merge: the failed check whose log is open, with the others to switch to.
+  ciBlock(t) {
+    const failed = this.checksNow().filter((c) => c.ci && c.ok === false), r = failed.find((c) => c.name === this.ciOpen);
+    if (!r) return div();
+    return v_flex().pl(38).pr(6).pt(4).pb(10).gap(6)
+      .when(failed.length > 1, (e) => e.child(h_flex().flex_wrap().gap(6).children(failed.map((c, k) => pill(`rv-ci-pick-${k}`, t, c.name.replace(/^CI: /, ""), (_e, cx) => { this.ciShow(c, cx, true); cx.notify(); }, c.name === r.name)))))
+      .child(this.ciPanel(t, r));
+  },
+  ciPanel(t, r) {
+    const job = actionsJob(r.link), e = job ? this.ciLogs?.get(job.run) : null, check = r.name.replace(/^CI: /, ""), log = e?.byCheck?.[r.name] ?? null;
+    const host = hostOfLink(this.prSel?.url) === "gitlab" ? "GitLab" : "GitHub", n = log?.text ? log.text.split("\n").length : 0;
+    const say = !job ? `Its log is not read here: open it on ${host}.` : !e || e.busy ? "Reading the failed log…" : e.error ? `Could not read the log: ${e.error}`
+      : !log?.text ? "This run has no failed step log here (it may have expired)." : `${log.steps.length === 1 ? "Failed step" : "Failed steps"}: ${log.steps.join(", ") || "not named"}${log.cut ? ` · the last ${n} lines` : ""}`;
+    return v_flex().id(`rv-ci-${check}`).gap(6)
+      .child(div().text_size(TYPE.small).whitespace_normal().text_color(e?.error ? t.ansi1 : t.muted).child(say))
+      .when(n > 0, (x) => x.child(v_flex().id("rv-ci-log").max_h(260).overflow_y_scroll().p(8).rounded(6).bg(t.raised).font_family(settings().font_family ?? "JetBrains Mono").text_size(TYPE.small)
+        .children(log.text.split("\n").map((l) => div().flex_none().h(18).whitespace_nowrap().overflow_hidden().child(l || " ")))))
+      .child(h_flex().gap(6)
+        .when(n > 0, (x) => x.child(pill("rv-ci-copy", t, "Copy log", (_e, cx) => { copyText(log.text); this.note = `The log of ${check} is on the clipboard (${n} lines).`; cx.notify(); })))
+        .when(Boolean(r.link), (x) => x.child(pill("rv-ci-open", t, `Open on ${host} ↗`, () => openUrl(r.link))))
+        .when(n > 0, (x) => x.child(pill("rv-ci-agent", t, "Send to agent…", (_e, cx) => this.previewSend(cx, { what: `Failed check ${check}`, own: "", prompt: ciPrompt({ pr: this.prSel, check, steps: log.steps, text: log.text, url: r.link }), guard: !this.trustedPr() }))
+          .tooltip("Opens a preview of what goes to the PR's agent: nothing is sent before you confirm."))));
   },
 
   // The box above the layers: the first few blockers, one line each. Folded to its heading while a layer is open
@@ -5359,7 +5432,7 @@ export const ReviewMode = {
     out.push(head("rv-bm", "Before merge", `What stands before the merge, most urgent first: security, the findings that break a criterion, criteria not met, then failed checks, fixes to verify and overlapping PRs.${groups.length ? `\n${rows.length} here: ${groups.map((p) => p.text).join(", ")}.` : ""}`));
     if (Boolean(task.note)) out.push(div().px(6).pb(4).text_size(TYPE.small).text_color(t.ansi3).truncate().child(task.note));
     if (!rows.length) out.push(div().px(6).text_size(TYPE.body).text_color(t.muted).child(ai ? "Nothing stands before the merge." : "No analysis yet: the reviewers' findings are below."));
-    out.push(...shown.map(mergeRow));
+    out.push(...shown.flatMap((r, k) => [mergeRow(r, k), ...(r.kind === "ci" && this.ciOpen ? [this.ciBlock(t)] : [])]));
     if (hidden.length) out.push(div().id("rv-bm-more").px(16).py(2).text_size(TYPE.small).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click(flip("bm-all"))
       .child(`${hidden.length} more: ${mergeGroups(hidden).map((p) => p.text).join(", ")} ▸`));
     else if (open("bm-all") && rows.length > 5) out.push(div().id("rv-bm-less").px(16).py(2).text_size(TYPE.small).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click(flip("bm-all")).child("Show the first five ▴"));
@@ -5849,9 +5922,25 @@ export const ReviewMode = {
   // x: px the unwrapped code is scrolled sideways (codeShift).
   code(r, it, ri = it.ri, a = 0, b = undefined, x = 0) {
     const m = this.spanMap?.get(it.src), text = m?.shown[ri]?.text ?? r.text, spans = m?.spans[ri] ?? [];
-    if (x > 0) return h_flex().flex_none().ml(-x).children(renderLine(div, text, spans, this.syn));
-    if (!a && b === undefined) return h_flex().overflow_hidden().children(renderLine(div, text, spans, this.syn));
-    return h_flex().overflow_hidden().children(renderLine(div, text.slice(a, b), sliceSpans(spans, a, b ?? text.length), this.syn));
+    const words = this.wordsOf(it.src, ri, m), bg = tint(r.kind) + "59", line = (t, sp, w) => renderMarked(div, t, sp, this.syn, w, bg);
+    if (x > 0) return h_flex().flex_none().ml(-x).children(line(text, spans, words));
+    if (!a && b === undefined) return h_flex().overflow_hidden().children(line(text, spans, words));
+    const end = b ?? text.length, cut = words?.map(([p, q]) => [Math.max(p, a) - a, Math.min(q, end) - a]).filter(([p, q]) => q > p);
+    return h_flex().overflow_hidden().children(line(text.slice(a, b), sliceSpans(spans, a, end), cut));
+  },
+  // The changed words of a row of a changed line pair (pr.js linePairs, wordDiff) on the text as drawn (tabs expanded
+  // once the colors are there), worked out when the row is first drawn and kept per rows array: a few rows a frame.
+  wordsOf(rows, ri, m) {
+    if (rows[ri]?.kind !== "-" && rows[ri]?.kind !== "+") return null;
+    const memo = (this.wordMemo ??= new WeakMap());
+    let w = memo.get(rows);
+    if (!w || w.shown !== m?.shown) memo.set(rows, (w = { shown: m?.shown, pairs: w?.pairs ?? linePairs(rows), marks: new Map() }));
+    if (!w.marks.has(ri)) {
+      const j = w.pairs.get(ri), tx = (k) => m?.shown[k]?.text ?? rows[k].text;
+      if (j === undefined) w.marks.set(ri, null);
+      else { const [lo, hi] = ri < j ? [ri, j] : [j, ri], [x, y] = wordDiff(tx(lo), tx(hi)); w.marks.set(lo, x); w.marks.set(hi, y); }
+    }
+    return w.marks.get(ri);
   },
   // One visual line of a diff line (it.part; a wrapped line takes one list item per visual line, rows of ROW px): the
   // marks bar, line numbers and sign on its first, a muted "↪" and no number on the next ones; the example values and
@@ -6126,7 +6215,7 @@ export const ReviewMode = {
     const intent = Boolean(task.jira || task.note || (task.title && task.title !== pr.title));
     // The rules and checks by name, what failed first; the count is the bar's (checkGroups: the repo rules only).
     const rank = (r) => [false, null, true, "n/a"].indexOf(r.ok);
-    const all = [...checks.filter((c) => !c.rule).map((c) => ({ ok: c.ok, name: c.name, sub: c.ok === true ? "" : c.why ?? "", where: c.where })),
+    const all = [...checks.filter((c) => !c.rule).map((c) => ({ ok: c.ok, name: c.name, sub: c.ok === true ? "" : c.why ?? "", where: c.where, ci: c.ci, link: c.link })),
       ...realRules(ai?.rules ?? []).map((r) => ({ ok: r.status === "pass" ? true : r.status === "fail" ? false : "n/a", name: r.rule, sub: `${r.source}${r.where ? ` · ${r.where}` : ""}${r.why ? `: ${r.why}` : ""}`, where: r.where }))]
       .sort((a, b) => rank(a) - rank(b));
     const MARK = { true: ["✓", "ansi2", "Passed"], false: ["✗", "foreground", "Failed"], null: ["…", "ansi3", "Not decided yet"], "n/a": ["n/a", "muted", "Does not apply to this PR"] }; // red is the security part's
@@ -6154,10 +6243,13 @@ export const ReviewMode = {
         "Components this PR adds or changes, as the analysis counts them: click for the Architecture impact page", (_e, cx) => { this.page = "arch"; cx.notify(); })))
       .when(all.length > 0, (e) => e.child(line("rv-ov-rules", "Repo rules", div().child(ruleText), open ? "Hide the rules and checks" : "Show the rules and checks by name", (_e, cx) => { this.rulesOpen = !open; cx.notify(); })))
       // One line a rule: its name; where it comes from and why it failed in the tooltip.
-      .when(all.length > 0 && open, (e) => e.children(all.map((r, k) => h_flex().id(`rv-ck-${k}`).tooltip([`${MARK[r.ok][2]}: ${r.name}`, r.sub && plain(r.sub), r.where && "Click to jump to the code."].filter(Boolean).join("\n")).gap(10).items_center().pl(100).pr(6).py(2).rounded(6).text_size(TYPE.small)
+      // A failed CI check opens its failed job's log under "Before merge" (ciShow, ciBlock).
+      .when(all.length > 0 && open, (e) => e.children(all.map((r, k) => h_flex().id(`rv-ck-${k}`).tooltip([`${MARK[r.ok][2]}: ${r.name}`, r.sub && plain(r.sub), r.where ? "Click to jump to the code." : r.ci && r.ok === false ? "Click for the failed steps and the end of their log." : ""].filter(Boolean).join("\n")).gap(10).items_center().pl(100).pr(6).py(2).rounded(6).text_size(TYPE.small)
         .when(Boolean(r.where), (x) => x.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.jumpTo(r.where, cx)))
+        .when(!r.where && r.ci && r.ok === false, (x) => x.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.ciShow(r, cx, true); this.pagePart("main", cx); cx.notify(); }))
         .child(div().w(22).flex_none().font_semibold().text_color(t[MARK[r.ok][1]]).child(MARK[r.ok][0]))
-        .child(div().flex_1().min_w(0).truncate().child(r.name))))
+        .child(div().flex_1().min_w(0).truncate().child(r.name))
+        .when(r.ci && r.ok === false, (x) => x.child(div().flex_none().text_color(t.accent).child("Log ▴")))))
         .when(!ctx, (x) => x.child(div().pl(100).text_size(TYPE.small).text_color(t.muted).child("CI checks and mergeability load in the background…"))))
       .when(related.length > 0, (e) => e.child(line("rv-ov-related", "Related PRs", div().child(`${[related.some((p) => p.above) && `${related.filter((p) => p.above).length} on top of this PR`, related.some((p) => !p.above) && `${related.filter((p) => !p.above).length} touch the same files`].filter(Boolean).join(" · ")} ${this.relOpen ? "▾" : "▸"}`), "Other PRs that change the same files, and the ones that build on this PR: click to show them",
         (_e, cx) => { this.relOpen = !this.relOpen; cx.notify(); }))
