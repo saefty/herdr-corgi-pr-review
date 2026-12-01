@@ -44,6 +44,19 @@ risk or by reading order.
 - A state machine is drawn top to bottom, either as an entity's lifecycle or as a Step Functions workflow.
 - Files tick off as viewed per layer; Prev and Next walk through them.
 
+### Specs and ADRs
+
+**An ADR of 80 lines: what does it decide, and does it hold together?** A pull request with only Markdown gets the
+same layers, checks and architecture map as code.
+
+![A pull request that adds one ADR: first the Markdown diff, then its layer with check questions and findings, the architecture map drawn from it, and the Overview](docs/screenshots/adr.webp)
+
+- The layer sums up the decision and asks the questions a reviewer would: do the retry count and the dead letter
+  threshold match, does the code the ADR cites exist.
+- The map draws the proposed design. Parts that exist only in the text are dashed and marked "spec".
+- The analysis also reads the ADRs already in `docs/adr`, `adr` or `docs/decisions`, so a code PR is checked against
+  them.
+
 ### Architecture map
 
 **Which parts of the system does this touch?** A map of the components the PR adds, changes or removes and how they
