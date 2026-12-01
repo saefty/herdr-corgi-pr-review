@@ -1,6 +1,6 @@
 # Corgi · PR review for Herdr
 
-<p align="center"><img src="docs/screenshots/hero.webp" width="100%" alt="Corgi PR review: the review's Resilience map and Overview of a demo pull request" /></p>
+<p align="center"><img src="docs/screenshots/hero.webp" width="100%" alt="Corgi PR review: the Architecture impact map in front of the Security page of a demo pull request" /></p>
 
 <p align="center"><sub>✓&nbsp;Free,&nbsp;MIT &nbsp;·&nbsp; ✓&nbsp;Runs&nbsp;locally &nbsp;·&nbsp; ✓&nbsp;herdr-app&nbsp;0.1.16+</sub></p>
 
