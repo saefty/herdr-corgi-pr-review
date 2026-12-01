@@ -16,10 +16,11 @@ import { spaces, agents, terminals, watch } from "./live.js";
 import { hostOfLink, parseLink } from "./host.js"; // never straight from Herdr (live.js says why)
 import { parseReports, findingStatus, mergeFindings, findingCounts, countLine, runsOf, fixPrompt, hash, touchReview, expireReviews, resumeFields, itemKeys, expandTabs, tokenAt } from "./pr.js";
 import * as C from "./context.js";
-import { hasTool, copyText, openUrl, loadSetup, readConfig } from "./setup-view.js";
+import { hasTool, copyText, openUrl, loadSetup, readConfig, harnessSet } from "./setup-view.js";
 import { taskList, taskHead, verdictParts, reviewState, certaintyLine, severityTip, componentLine, doesList, checkGroups, costLine, alreadyThere, criteriaGroups, beforeMerge, verdictAction, notChecked, surfaceLine, realRules } from "./pr.js"; // the Overview page
 import { findingSteps, funnel, funnelLine, ownerOf, quickFirst, hasEffort, publicFiles, funnelShort, diffPath } from "./pr.js"; // the Findings tab
 import { withProof, PROOF_WORDS } from "./pr.js"; // Verify with an agent
+import { SOURCE as MD_SOURCE } from "./markdown.js";
 import { overviewMd, findingMd, findingsMd, layerMd, architectureMd, securityMd, verifyContextMd, resilienceMd } from "./markdown.js"; // Copy this page as Markdown
 import { mdParts, mdJoin, mdHead, mdLines, codeStats } from "./markdown.js"; // its preview: the text in sections, the code context counted
 import { highlightJob, highlightStep, highlightLines, langOf, firstLineOf, colors, renderLine, refAt } from "./syntax.js";
@@ -130,7 +131,13 @@ const TOUCH_MS = 5 * 60000; // a review's "last touched" on file may be this old
 // (PROVIDERS.md). Written on each registry change, 1.5 s after the last edit.
 // The AI analysis' model: any value the claude CLI offers (models.py), Sonnet until one is picked.
 // At least Sonnet (pr.js codeModel): every use reads or judges code, which Haiku is too weak for.
-const model = () => { const m = shared("review.model"); return codeModel(typeof m === "string" && m ? m : "sonnet"); };
+// A stored pick that the configured list no longer holds (the list changed) falls back to its first model, never to a
+// stale id the harness would reject.
+const model = () => {
+  const m = shared("review.model"), h = harnessChoices();
+  if (h.length) return typeof m === "string" && h.some((c) => c.value === m) ? m : h[0].value;
+  return codeModel(typeof m === "string" && m ? m : "sonnet");
+};
 // The models the CLIs offer per context ({at, claude, codex}, models.py), shared so the Reviews popup sees them too;
 // pr-data/models.json keeps them across restarts.
 const modelsFile = () => `${appHome()}/pr-data/models.json`;
@@ -138,20 +145,24 @@ const modelsFile = () => `${appHome()}/pr-data/models.json`;
 const runLog = (status) => String(status).replace(/\.status$/, "") + ".log";
 const modelsDoc = () => shared("review.models") ?? {};
 // A model's name as its CLI calls it ("Opus 5.5"), else the class label, else the value itself.
-export const modelLabel = (m) => Object.values(modelsDoc()).flatMap((d) => d?.claude ?? []).find((x) => x.value === m)?.label ?? MODELS[m]?.label ?? m;
+export const modelLabel = (m) => Object.values(modelsDoc()).flatMap((d) => [...(d?.harness ?? []), ...(d?.claude ?? [])]).find((x) => x.value === m)?.label ?? MODELS[m]?.label ?? m;
 // Codex's models (one login for every context): from whichever context asked last.
 const codexChoices = () => Object.values(modelsDoc()).map((d) => d?.codex ?? []).find((l) => l.length) ?? [];
+// A configured harness's models (models.py): the ones pr-review.config.json lists, whatever CLI they belong to.
+const harnessChoices = () => Object.values(modelsDoc()).map((d) => d?.harness ?? []).find((l) => l.length) ?? [];
 // The model id a picker value stands for ("opus" -> "claude-opus-5-5"), from the CLI's list.
 const resolvedOf = (m) => Object.values(modelsDoc()).flatMap((d) => d?.claude ?? []).find((x) => x.value === m)?.resolved ?? m;
 // "$4 / $20 per MTok": input and output.
-const priceText = (m) => { const [i, o] = priceOf(resolvedOf(m)); return `$${i} / $${o} per MTok`; };
+const harnessPrice = (m) => Object.values(modelsDoc()).flatMap((d) => d?.harness ?? []).find((c) => c.value === m)?.price ?? null;
+const priceText = (m) => { const p = harnessPrice(m); if (p) return `$${p[0]} / $${p[1]} per MTok`; const r = resolvedOf(m); if (String(r).includes("/")) return "price not reported"; const [i, o] = priceOf(r); return `$${i} / $${o} per MTok`; };
 // The choices for a context: the CLI's aliases (opus, fable, sonnet: each its family's newest model; older models by
 // full id are left out, unless one is the current pick), or the classes until the CLI answered. Never Haiku: every
 // choice here reads or judges code (codeModel).
 const modelChoices = (ctx) => {
-  const list = modelsDoc()[ctx]?.claude ?? [], cur = model();
+  const list = modelsDoc()[ctx]?.claude ?? [], cur = model(), harness = harnessChoices();
   const shown = list.filter((c) => (!c.value.startsWith("claude-") || c.value === cur) && tierOf(c.value) !== "haiku");
-  return shown.length ? shown : Object.entries(MODELS).filter(([k]) => k !== "haiku").map(([value, v]) => ({ value, label: v.label, description: "" }));
+  const base = shown.length ? shown : (harness.length ? [] : Object.entries(MODELS).filter(([k]) => k !== "haiku").map(([value, v]) => ({ value, label: v.label, description: "" })));
+  return [...harness, ...base.filter((c) => !harness.some((h) => h.value === c.value))];
 };
 const cacheDir = () => `${appHome()}/pr-data/cache`;
 const valuesOn = () => shared("review.values") !== false; // inline example values (flow traces), on by default
@@ -164,11 +175,15 @@ const exploreDir = () => `${appHome()}/pr-data/explore`; // explorations: <id>.j
 const deepFile = () => `${appHome()}/pr-data/deep.json`; // Ask threads per PR and drill-downs per node (explore.js bounds both)
 const ctxDoc = () => shared(C.CONTEXTS_KEY);
 const prCtx = (pr) => C.prContext(ctxDoc(), pr, home());
-const ALL_REVIEWERS = { claude: ["Claude code review", "ansi5"], security: ["Security review", "ansi1"], resilience: ["Resilience review", "ansi4"], codex: ["Codex review", "ansi6"] };
+// The code reviewer is Claude's unless a harness runs it (harness.command): then it is named after the work. The same
+// name is the ledger's feature (reviewers.py), which cost reports read.
+const codeReview = () => (harnessSet() ? "Code review" : "Claude code review");
+const ALL_REVIEWERS = { get claude() { return [codeReview(), "ansi5"]; }, security: ["Security review", "ansi1"], resilience: ["Resilience review", "ansi4"], codex: ["Codex review", "ansi6"] };
 // Codex is optional: offered only when `codex` is on PATH (Setup's last check). Labels stay for findings already there.
 // The analysis files its own findings inside its layers, and an AI suggestion can be one source of a finding (pr.js
 // mergeFindings): a label and colour here, never a run of their own.
-const REVIEWERS = { ...ALL_REVIEWERS, analysis: ["Analysis", "ansi4"], ai: ["AI note", "ansi3"] }; // the same word as the one-line notes in the diff
+Object.defineProperty(MD_SOURCE, "claude", { get: codeReview }); // Copy as Markdown names it the same way
+const REVIEWERS = { get claude() { return ALL_REVIEWERS.claude; }, security: ALL_REVIEWERS.security, resilience: ALL_REVIEWERS.resilience, codex: ALL_REVIEWERS.codex, analysis: ["Analysis", "ansi4"], ai: ["AI note", "ansi3"] }; // the same word as the one-line notes in the diff
 const reviewersNow = () => Object.entries(ALL_REVIEWERS).filter(([k]) => k !== "codex" || hasTool("codex"));
 // A finding's state words (pr.js findingStatus): "Fixed" only after a passed verification.
 const FSTATUS = { open: ["Unresolved", "muted"], progress: ["Fix sent", "ansi3"], fixed: ["Fixed", "ansi2"], dismissed: ["Dismissed", "dim"], recheck: ["Unresolved, line changed", "ansi3"] };
@@ -219,7 +234,7 @@ const openCodexMenu = () => { const cur = shared("review.codexModel") || ""; ret
 const reviewsPop = () => { const cx = hasTool("codex"); return { width: 500, height: 28 + 60 * (reviewersNow().length + 1) + (cx && codexChoices().length ? 36 : 0) + (cx ? 152 : 60) }; };
 export function renderReviews() {
   const t = theme(), runs = runsOf(shared("review.reviewers") ?? {}), meta = shared("review.meta") ?? {}, pr = shared("review.target"), mine = meta.url === pr?.url;
-  const total = mine ? meta.findings?.total ?? 0 : 0, a = mine ? meta.shown : null, cap = REVIEW_CAP[tierOf(model())];
+  const total = mine ? meta.findings?.total ?? 0 : 0, a = mine ? meta.shown : null, harness = harnessSet(), cap = harness ? null : REVIEW_CAP[tierOf(model())];
   const row = (k, label, c, line, bad, right) => h_flex().id(`rv-rr-${k}`).gap(10).px(8).py(6).rounded(7).items_center()
     .child(div().w(8).h(8).flex_none().rounded_full().bg(t[c]))
     .child(v_flex().flex_1().min_w(0).child(div().font_semibold().child(label)).child(div().text_size(TYPE.small).line_height(1.4).whitespace_normal().text_color(bad ? t.ansi1 : t.muted).child(line)))
@@ -232,16 +247,17 @@ export function renderReviews() {
     .children(reviewersNow().map(([k, [label, c]]) => {
       const r = runs[k], n = r?.count ?? 0, done = r?.state === "done";
       const line = TH.runLine(r, n ? 0 : total, { running: r?.started ? clock(Date.now() - Date.parse(r.started)) : "", took: r?.ms ? clock(r.ms) : null, ago: r?.at ? ago(r.at) : null })
-        + (k === "codex" ? (done ? " · Codex does not report its price" : "") : !r?.state ? ` · capped at $${cap}` : "") + (k === "security" && mine && meta.securityOffer ? `. ${meta.securityOffer}` : "");
+        + (k === "codex" ? (done ? " · Codex does not report its price" : "") : !r?.state ? (harness ? " · the harness sets its budget" : ` · capped at $${cap}`) : "") + (k === "security" && mine && meta.securityOffer ? `. ${meta.securityOffer}` : "");
       return row(k, label, c, line, r?.state === "failed", r?.state === "running" ? div().flex_none().child(SPIN[0]).frames(SPIN, 90)
         : pill(`rv-rrun-${k}`, t, runLabel(r, k === "codex" || !mine ? null : meta.prices?.[k] ?? null, "", true), () => { run(`pr-review.reviewer:${k}`); closeOverlay(props().overlay); }).flex_none()
-          .tooltip(k === "codex" ? `Run the codex CLI on the PR head, with its own login; its price is not reported. ${TH.CODEX_MAY} On someone else's PR in Restricted Mode it asks once first.` : `One read-only review of the PR head with ${modelLabel(model())}, capped at $${cap}`));
+          .tooltip(k === "codex" ? `Run the codex CLI on the PR head, with its own login; its price is not reported. ${TH.CODEX_MAY} On someone else's PR in Restricted Mode it asks once first.` : harness ? `One review of the PR head with ${modelLabel(model())} through your harness command. It runs without the read-only, no-network and budget limits a Claude Code run has: your harness decides what it may read, write and reach.` : `One read-only review of the PR head with ${modelLabel(model())}, capped at $${cap}`));
     }))
     .when(hasTool("codex") && codexChoices().length > 0, (e) => e.child(h_flex().px(8).gap(8).items_center()
       .child(div().text_size(TYPE.small).text_color(t.muted).child("Codex review model"))
       .child(pill("rv-cxm", t, `${cur.label} ▾`, () => openCodexMenu()).tooltip(cur.description || "The model in Codex's own settings"))))
     .child(div().px(8).pt(4).text_size(TYPE.small).line_height(1.45).whitespace_normal().text_color(t.muted)
-      .child(`Claude reviews: ${accountOf(pr ? prCtx(pr) : C.defaultOf(ctxDoc()))}. They read the PR head in a checkout, read-only, and send the diff and the files they open to the provider.`
+      .child(harness ? `Reviews: ${modelLabel(model())}, through your harness command. They run without the read-only, no-network and budget limits of a Claude Code run; the harness decides what they may read, write and reach, and where the diff goes.`
+        : `Claude reviews: ${accountOf(pr ? prCtx(pr) : C.defaultOf(ctxDoc()))}. They read the PR head in a checkout, read-only, and send the diff and the files they open to the provider.`
         + (hasTool("codex") ? ` Codex review: the codex CLI with its own login. It is a second provider (OpenAI) and gets the same checkout. ${TH.CODEX_MAY}` : "")));
 }
 
@@ -4006,7 +4022,7 @@ export const ReviewMode = {
       .child(div().text_size(TYPE.small).text_color(t.muted).whitespace_normal().child(what));
     return h_flex().gap(12).items_start()
       .child(card("rv-start-ai", `Analyze with ${modelLabel(m)}`, `Understand the change: layers in reading order, pictures, sample values and a walkthrough. ${this.estimate(m)}.`, (_e, cx) => this.loadAi(cx, "run"), Boolean(this.aiBusy)))
-      .child(card("rv-start-cr", "Run Claude code review", "Find problems: bugs and risks as findings on their lines, each with Fix and Verify.", (_e, cx) => this.runReviewer("claude", cx), Boolean(cr.busy)));
+      .child(card("rv-start-cr", `Run ${harnessSet() ? "code review" : "Claude code review"}`, "Find problems: bugs and risks as findings on their lines, each with Fix and Verify.", (_e, cx) => this.runReviewer("claude", cx), Boolean(cr.busy)));
   },
 
   // ---- Ask about this (review.py main_ask, "Review: architecture question"): a question on the picture, a node or a
@@ -5156,10 +5172,15 @@ export const ReviewMode = {
     const files = this.patch ?? [];
     return { lines: files.reduce((n, f) => n + (f.add ?? 0) + (f.del ?? 0), 0), files: files.length, rules: (this.ctx?.security_trigger?.reasons ?? []).map((x) => x?.rule).filter(Boolean), risk: this.ai?.mergeRisk?.level ?? null };
   },
-  runTier(kind) { return { ...recommendModel(kind, this.runFacts()), chosen: this.deep.runModels?.[`${this.deepKey()}|${kind}`] ?? null }; },
+  runTier(kind) {
+    const r = { ...recommendModel(kind, this.runFacts()), chosen: this.deep.runModels?.[`${this.deepKey()}|${kind}`] ?? null };
+    const h = harnessChoices();
+    return h.length && !h.some((c) => c.value === r.chosen) ? { ...r, chosen: model() } : r; // a harness needs a model id, not a class
+  },
   // What a run of this kind costs on a class: the last run's cost scaled by the classes' output prices, else its cap.
   // ponytail: one past run as the measure; a mean over runs when there are several kinds of PRs to compare.
   runPrice(kind, tier) {
+    if (String(tier).includes("/")) return "price not reported"; // a harness names its own model; the CLI reports no price
     const r = kind === "analysis" ? (this.ai?.cost > 0 ? { cost: this.ai.cost, model: this.ai.model_id ?? this.ai.model } : null) : this.find.runs[kind]?.cost > 0 ? this.find.runs[kind] : null;
     const typical = RUN_TYPICAL[kind]?.[tier]; // measured before a first run (pr.js RUN_TYPICAL)
     return r ? `about $${((r.cost * priceOf(tier)[1]) / priceOf(r.model)[1]).toFixed(2)}${r.ms > 0 ? `, ${Math.max(1, Math.round(r.ms / 60000))} min` : ""}` : typical ? `about $${typical.usd.toFixed(2)}, ${Math.round(typical.s / 60) || 1} min` : `capped at $${REVIEW_CAP[tier]}`;
@@ -5169,15 +5190,19 @@ export const ReviewMode = {
   runOffer(kind, t) {
     const START = { security: (tier, cx) => this.runReviewer("security", cx, null, tier), resilience: (tier, cx) => this.runReviewer("resilience", cx, null, tier) }, NAME = { analysis: "Analysis", security: "Security review", resilience: "Resilience review", verify: "Verify", ask: "Ask", fix: "Fix" };
     if (!START[kind]) return null;
-    const r = this.runTier(kind), tier = r.chosen ?? r.tier, steps = tierSteps(tier), menu = this.offerMenu === kind, label = (x) => MODELS[x]?.label ?? x, last = this.find.runs?.[kind];
+    const r = this.runTier(kind), tier = r.chosen ?? r.tier, steps = tierSteps(tier), menu = this.offerMenu === kind, label = (x) => MODELS[x]?.label ?? modelLabel(x), last = this.find.runs?.[kind];
+    // A harness picks from the models pr-review.config.json lists; Claude Code picks a class up or down.
+    const h = harnessChoices();
+    const choices = h.length
+      ? modelChoices(this.ctxId()).map((c) => ({ value: c.value, label: c.label, tip: c.description ? `${c.description}: ${c.value}` : c.value }))
+      : [["up", steps.up], ["down", steps.down]].filter(([, x]) => x).map(([dir, x]) => ({ id: dir, value: x, label: MODELS[x]?.label ?? x, tip: dir === "up" ? "A larger model: slower and dearer, better at long and subtle code" : "A smaller model: faster and cheaper" }));
     const choose = (to, cx) => { const k = `${this.deepKey()}|${kind}`; this.offerMenu = null; this.updateDeep(cx, (d) => ({ ...d, runModels: { ...(d.runModels ?? {}), [k]: to === r.tier ? null : to } })); cx.notify(); };
     return h_flex().id(`rv-offer-${kind}`).w_full().min_w(0).gap(8).items_center().flex_wrap().text_size(TYPE.body)
       .child(div().w_full().min_w(0).whitespace_normal().child(r.chosen && r.chosen !== r.tier ? `${NAME[kind]}: ${label(tier)}, your choice; ${label(r.tier)} is recommended because ${r.why}.` : `${NAME[kind]}: ${label(tier)} recommended because ${r.why}.`))
       .child(pill(`rv-offer-run-${kind}`, t, runLabel(last, this.runPrice(kind, tier), last?.at ? ago(last.at) : ""), (_e, cx) => { this.offerMenu = null; START[kind](tier, cx); }, false, t.foreground)
-        .tooltip(`${last?.state === "done" ? "The same run again, paid again: " : ""}one ${label(tier)} call, read-only on the PR head; it stops at $${REVIEW_CAP[tier]}`))
+        .tooltip(`${last?.state === "done" ? "The same run again, paid again: " : ""}${harnessSet() ? `one ${label(tier)} call through your harness command. It runs without the read-only, no-network and budget limits a Claude Code run has: your harness decides what it may read, write and reach.` : `one ${label(tier)} call, read-only on the PR head; it stops at $${REVIEW_CAP[tier]}`}`))
       .child(pill(`rv-offer-ch-${kind}`, t, menu ? "Change model ▴" : "Change model ▾", (_e, cx) => { this.offerMenu = menu ? null : kind; cx.notify(); }).tooltip("A class up or down for this run; Haiku is not offered for code"))
-      .when(menu, (e) => e.children([["up", steps.up], ["down", steps.down]].filter(([, x]) => x).map(([dir, x]) => pill(`rv-offer-${dir}-${kind}`, t, `${label(x)} (${this.runPrice(kind, x)})${x === r.tier ? " · recommended" : ""}`, (_e, cx) => choose(x, cx))
-        .tooltip(dir === "up" ? "A larger model: slower and dearer, better at long and subtle code" : "A smaller model: faster and cheaper"))));
+      .when(menu, (e) => e.children(choices.map((c, i) => pill(`rv-offer-${c.id ?? i}-${kind}`, t, `${c.label} (${this.runPrice(kind, c.value)})${h.length ? (c.value === tier ? " · chosen" : "") : (c.value === r.tier ? " · recommended" : "")}`, (_e, cx) => choose(c.value, cx)).tooltip(c.tip))));
   },
   // Whether the PR's repo is public, asked once per repo (gh repo view): the Security page says who can read a comment.
   loadVisibility(cx) {
@@ -5198,15 +5223,17 @@ export const ReviewMode = {
   // account may use, Codex what it offers. Kept in shared "review.models" and pr-data/models.json.
   loadModels(cx) {
     const ctx = this.ctxReq(), id = ctx?.id ?? "default", d = modelsDoc()[id], busy = (this.modelsBusy ??= new Set());
-    if ((d && Date.now() - d.at < 86400000) || busy.has(id)) return;
+    // The harness's list comes from the config: a changed config asks again rather than waiting out the day.
+    const sig = JSON.stringify(this.cfg?.harness ?? null);
+    if ((d && Date.now() - d.at < 86400000 && d.sig === sig) || busy.has(id)) return;
     busy.add(id);
     cx.spawn(async (cx) => {
       const r = await exec("python3", [`${appHome()}/mods/pr-review/models.py`, JSON.stringify({ context: ctx })], { timeout: 90000 }).catch(() => null);
       let out = null;
       try { out = r?.code === 0 ? JSON.parse(r.stdout) : null; } catch { /* no answer */ }
-      if (!out?.claude?.length && !out?.codex?.length) return; // busy stays: no second try this session
+      if (!out?.claude?.length && !out?.codex?.length && !out?.harness?.length) return; // busy stays: no second try this session
       busy.delete(id);
-      const doc = { ...modelsDoc(), [id]: { at: Date.now(), claude: out.claude ?? [], codex: out.codex ?? [] } };
+      const doc = { ...modelsDoc(), [id]: { at: Date.now(), sig, claude: out.claude ?? [], codex: out.codex ?? [], harness: out.harness ?? [] } };
       setShared("review.models", doc);
       readTextFile(modelsFile()).catch(() => null).then((before) => writeTextFile(modelsFile(), JSON.stringify(doc), before)).catch(() => null); // over the list from before (told nothing, writeTextFile leaves an existing file as it is)
       cx.notify();
@@ -5215,7 +5242,7 @@ export const ReviewMode = {
   // A rough price before running: input from the diff size, output and thinking from earlier runs; the cap is review.py's.
   estimate(m) {
     const chars = Math.min(MODELS[tierOf(m)].chars, (this.hunks ?? []).reduce((n, h) => n + h.lines.reduce((k, l) => k + l.length + 1, 0), 0));
-    const [inp, out] = priceOf(resolvedOf(m));
+    const [inp, out] = harnessPrice(m) ?? priceOf(resolvedOf(m));
     // ponytail: reading the code with tools multiplies input; ×4 from the first runs, a guess until the ledger says more.
     const usd = (((chars / 3.5 + 3000) * 4) * inp + 15000 * out) / 1e6;
     return `≈ $${usd.toFixed(2)} · cap $${CAP[tierOf(m)]}`;
