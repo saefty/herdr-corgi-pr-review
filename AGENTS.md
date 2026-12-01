@@ -8,6 +8,8 @@ This file is the same in every Corgi repo. It is for coding agents and for peopl
 Read `~/.config/herdr-app/AGENTS.md`. Herdr writes it on every start, and it is the reference for layouts, mods,
 `herdr-app do`, `herdr-app check` and `herdr-app shot`. Then read `RECIPE.md` in this repo, especially "Watch out".
 
+Before you change anything, read "Behavior to preserve" in `RECIPE.md`: everything listed there must still work afterwards.
+
 ## Never work in the person's own Herdr
 
 Test in a second window with its own home and its own core:
@@ -22,6 +24,9 @@ cd "$H" && env -i HOME="$HOME" USER="$USER" PATH="$PATH" SHELL=/bin/zsh LANG=en_
 - `env -i` keeps your own agent's environment out of the agents in the test window.
 - Every `herdr-app` call carries the same `HERDR_APP_HOME`, every `hc` call the same `HC_SESSION`. A call without
   them talks to the person's window.
+- The test window would use your real `gh` login, and real pull request titles, names and paths would show up in it.
+  Add `GH_CONFIG_DIR="$H/gh"` (an empty folder) to the `env -i` line so `gh` is logged out there, and work from the
+  demo's fixtures.
 - If this repo has `demo/setup.sh`, run it first. It builds the home and a repo with invented data.
 - Bring your code in by copying the changed files to `<home>/mods/<name>/`, never to `~/.config/herdr-app/mods/`.
   `HERDR_APP_HOME="$H" herdr-app status` shows in `errors` whether the mod loaded.
