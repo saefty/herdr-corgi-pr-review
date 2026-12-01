@@ -157,6 +157,11 @@ def evaluate(repo, entry, now, max_age, worktrees, roots, recorded):
         return keep("The path is inside the app's own folder.")
     if any(os.path.realpath(path) == os.path.realpath(root) for root in roots):
         return keep("The path is a clone root itself.")
+    # The mod clones only into a clone root (worktree.py's first --root), so a recorded path anywhere else is not one
+    # of its clones, whatever the registry says. ponytail: a root dropped from the config keeps its clones; clean
+    # those by hand.
+    if not any(within(path, root) for root in roots):
+        return keep("The path is not inside a clone root.")
     for other, record in recorded.items():
         if other != repo and isinstance(record, dict) and isinstance(record.get("path"), str) and record["path"] and \
                 os.path.realpath(pathlib.Path(record["path"]).expanduser()) == os.path.realpath(path):
@@ -173,6 +178,24 @@ def evaluate(repo, entry, now, max_age, worktrees, roots, recorded):
         return keep(f"git could not read the clone: {(err or out).strip()[:200] or f'exit {code}'}")
     if out.strip():
         return keep("The clone has uncommitted changes.")
+    # Work that lives only in this clone's .git: a commit on a local branch no remote has (a fix agent's branch), a
+    # stash, or another checkout of it (a fix agent's worktree) that is still on disk. Any of them keeps the clone,
+    # and so does a git call that fails.
+    code, out, err = call(["git", "-C", str(path), "log", "--branches", "--not", "--remotes", "--format=%h", "-1"], 60)
+    if code != 0:
+        return keep(f"git could not list the clone's branches: {(err or out).strip()[:200] or f'exit {code}'}")
+    if out.strip():
+        return keep("The clone has commits on a local branch that no remote has.")
+    code, out, _err = call(["git", "-C", str(path), "rev-parse", "-q", "--verify", "refs/stash"], 60)
+    if code == 0:
+        return keep("The clone has stashed changes.")
+    code, out, err = call(["git", "-C", str(path), "worktree", "list", "--porcelain"], 60)
+    if code != 0:
+        return keep(f"git could not list the clone's checkouts: {(err or out).strip()[:200] or f'exit {code}'}")
+    others = [line[len("worktree "):] for line in out.splitlines() if line.startswith("worktree ")][1:]
+    alive = [w for w in others if pathlib.Path(w).exists()]
+    if alive:
+        return keep(f"Another checkout of the clone is still there: {alive[0]}" + (f" and {len(alive) - 1} more." if len(alive) > 1 else "."))
     remote = origin(path)
     if not remote:
         return keep("The clone has no origin, so its host cannot be told.")

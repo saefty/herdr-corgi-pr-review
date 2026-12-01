@@ -25,8 +25,14 @@ def write_registry(value):
     cleanup.REGISTRY.write_text(value if isinstance(value, str) else json.dumps(value))
 
 
-def stub(remote="https://github.com/acme/api.git", status="", host=(0, "[]", "")):
+def stub(remote="https://github.com/acme/api.git", status="", host=(0, "[]", ""), branches=(0, "", ""), stash=False, trees=()):
     def call(argv, timeout=60):
+        if argv[0] == "git" and "log" in argv:
+            return branches
+        if argv[0] == "git" and "refs/stash" in argv:
+            return (0, "abc\n", "") if stash else (1, "", "")
+        if argv[0] == "git" and "worktree" in argv:
+            return (0, "".join(f"worktree {w}\nHEAD 0\n\n" for w in [argv[2], *trees]), "")
         if argv[0] == "git" and "status" in argv:
             value = status(pathlib.Path(argv[2]).name) if callable(status) else status
             return (0, value, "") if value is not None else (1, "", "fatal: not a git repository")
@@ -231,3 +237,34 @@ print("unused ok")
 
 TMP.cleanup()
 print("ok")
+
+# Nothing outside the clones this mod made, and nothing that holds work only this clone has. Each case is a clone that
+# is otherwise eligible (old, clean, its host has no open change); each one stays, and its folder is still there.
+def stays(name, why, reg_path=None, roots=None, **kw):
+    path = reg_path or folder(name)
+    cleanup.call = stub(**kw)
+    reg = {"acme/api": entry(path)}
+    item = only_one(reg, **({"roots": roots} if roots else {}))
+    assert item["eligible"] is False and why in item["why"], item
+    out = cleanup.apply(recorded=reg, now=NOW, **({"roots": roots} if roots else {}))
+    assert out["removed"] == [] and path.exists(), out
+    return item
+
+outside = BASE / "not-a-root" / "api"
+outside.mkdir(parents=True)
+stays("outside", "not inside a clone root", reg_path=outside)
+home_like = BASE / "home"
+home_like.mkdir()
+stays("home", "not inside a clone root", reg_path=home_like)  # a registry that names a parent folder
+stays("branch", "local branch that no remote has", branches=(0, "1a2b3c4\n", ""))
+stays("branchfail", "could not list the clone's branches", branches=(128, "", "fatal: bad object"))
+stays("stash", "stashed changes", stash=True)
+tree = BASE / "wt" / "fix-1"
+tree.mkdir(parents=True)
+stays("fixtree", "Another checkout of the clone is still there", trees=(str(tree),))
+# A checkout that git still lists but whose folder is gone holds nothing: the clone may go.
+cleanup.call = stub(trees=(str(BASE / "wt" / "gone-tree"),))
+ok = folder("prunable")
+assert only_one({"acme/api": entry(ok)})["eligible"] is True
+assert cleanup.apply(recorded={"acme/api": entry(ok)}, now=NOW)["removed"] == [{"repo": "acme/api", "path": str(ok)}] and not ok.exists()
+print("only the mod's own idle clones ok")
