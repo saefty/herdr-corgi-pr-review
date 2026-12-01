@@ -376,7 +376,9 @@ export default class PrReview extends View {
     this.prsSig = sig;
     if (doc) this.prs = doc.prs ?? [];
     this.dropMinimized();
-    if (this.prSel) this.prSel = this.prs.find((p) => p.url === this.prSel.url) ?? this.prSel; // fresh updatedAt: the diff cache stamp
+    // Fresh updatedAt (the diff cache stamp), but not an older head: prs.json may predate the head the host already
+    // reported (applyHead), and going back to it reloaded the review on every poll.
+    if (this.prSel) { const p = this.prs.find((x) => x.url === this.prSel.url); if (p) this.prSel = { ...p, headSha: this.heads.get(p.url)?.sha ?? p.headSha }; }
     this.publishWorktrees();
     cx.notify();
     return doc;

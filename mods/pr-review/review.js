@@ -1153,7 +1153,7 @@ export const ReviewMode = {
         this.aiBusy = { model: m, started: Date.parse(status.started), status: job.status, pid: status.pid };
         this.pollAi(cx, job, url, m);
       }
-      if (this.ai && !this.focusHunk) this.goStep(0, cx, false);
+      if (this.ai && !this.focusHunk) this.goStep(this.cur, cx, false); // a reload keeps the open layer (goStep clamps it)
       this.publish(); cx.notify();
     });
   },
