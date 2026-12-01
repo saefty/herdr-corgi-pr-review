@@ -6,8 +6,8 @@
 
 Part of [Corgi](https://github.com/saefty/herdr-corgi), a set of Herdr mods that plug into each other.
 
-A Herdr mod for reviewing pull requests and merge requests next to your agents. A side panel shows the focused
-branch's diff (or any PR), lets you comment on lines and send the comments to the agent that wrote the code. A
+A Herdr mod for reviewing pull requests (PRs) and GitLab merge requests next to your agents. A side panel shows the
+focused branch's diff (or any PR), lets you comment on lines and send the comments to the agent that wrote the code. A
 full-window review layout adds an AI analysis that walks you through the PR by risk and layer, reviewers (code
 review, security review, resilience, optionally Codex; on Claude Code or a harness you configure) whose findings you
 can send to the agent to fix and then verify, an architecture picture, a Security and a Resilience page, CI checks,
@@ -20,7 +20,7 @@ comment plus a summary note, or sends it to the agent session.
 Every picture on this page is the real app in a test window with an invented project (`acme/bookshelf`, PR #7) and
 invented review data.
 
-## The tour
+## What it does
 
 ### Overview and verdict
 
@@ -54,7 +54,7 @@ connect, with a Before / After toggle.
 - Calls point left to right, each connection on its own lane with a numbered label; click a card to dim everything
   it doesn't touch.
 - Elements that only the PR description or ticket mentions, and that the diff doesn't contain, show as dashed "spec".
-- Below the map, Impact, Infrastructure changes and Schema changes are read without a model (see [More on each part](#more-on-each-part)).
+- Below the map, Impact, Infrastructure changes and Schema changes are read without a model (see [Details](#details)).
 
 ### Security
 
@@ -82,8 +82,8 @@ dependency fails, blockers first; an opened path is lit on the map.
 
 ### Diff with sample values and changed words
 
-**What does this code actually do with real input?** Next to the changed lines you see example inputs and results:
-what a function gets, what it returns, which branch runs. You read the behavior instead of guessing it.
+**What does this code do with real input?** Next to the changed lines you see example inputs and results: what a
+function gets, what it returns and which branch runs.
 
 ![The diff of src/loans/reminders.ts with example values next to the lines, two findings under line 15 and a security finding in email.ts](docs/screenshots/diff.webp)
 
@@ -95,7 +95,7 @@ what a function gets, what it returns, which branch runs. You read the behavior 
 ### Reviewers and fixes
 
 **Can an agent fix this for me, safely?** Run a Claude code review, a security review, a resilience review or Codex.
-Findings land on their lines, one per defect whoever found it, and Fix hands one to an agent.
+Findings land on their lines, one per defect no matter which reviewer found it, and Fix hands one to an agent.
 
 ![Fix with agent: the preview names who fixes it, what the agent may do and the exact text it gets](docs/screenshots/fix-preview.webp)
 
@@ -126,16 +126,15 @@ threads, and one "Finish your review" for all of them.
   comment plus a summary note, or sends it all to the agent session.
 - Only what is ticked goes out; AI suggestions, findings and notes never do unless you add them as comments.
 
-## More on each part
+## Details
 
-**Architecture impact.** Calls point left to right. Each connection gets its own lane and a numbered label. A call
-that would skip a column becomes a short chip that names the target. Click a card to dim everything it doesn't touch.
-Elements that only the PR description or ticket mentions, and that the diff doesn't contain, show as dashed "spec".
+**Architecture impact.** A call that would skip a column becomes a short chip that names the target.
 ↻ Refresh diagrams redraws the pictures for today's diff without re-running the whole analysis.
 
 Below the map, **Impact** shows the functions and classes the PR changes and who calls them, from the language
 servers and without a model: each caller is marked as changed in this PR, in the diff with its call untouched, or
-not in this PR, and a caller that still calls a changed signature the old way stands out. Tests are counted apart.
+not in this PR, and a caller that still calls a changed signature the old way is highlighted. Tests are counted
+separately.
 With more than 12 changed symbols, 12 callers or 15 calls there is no picture with lines: each changed symbol is a
 row with its callers by file, a changed signature whose callers did not change first, and a file you point at or
 click shows every changed symbol it calls.
@@ -145,8 +144,8 @@ changes, removes or may replace as cards with their changed arguments and the re
 the changed variables and outputs. It is read from the diff and the files at the PR head, without a model and
 without `terraform plan` or a change set, so a replacement is an estimate and is marked as one. An infrastructure
 file larger than 2 MB is named as not read. With more than 12 changed resources or 15 references there are no lines
-between the cards: they stand by file, what stands out first, and a card you point at or click shows what it refers
-to and what refers to it.
+between the cards: they are grouped by file with the notable ones first, and a card you point at or click shows what
+it refers to and what refers to it.
 
 When the PR changes a database schema, **Schema changes** shows the tables before and after as cards with their
 changed columns, keys and relations, and lists what may be risky for data that is in use, such as a dropped column,
@@ -155,10 +154,10 @@ revisions and Prisma schema in the diff, without a model and without asking a da
 migrations, Liquibase changelogs in XML or YAML and JPA entities are not read yet; the section names them when it
 shows.
 
-A card of these three pictures leads to its place in the diff, and with a local checkout and an editor it also
+A card in any of these three pictures links to its place in the diff, and with a local checkout and an editor it also
 carries the short link "VS ↗" or "IJ ↗" (see Open in your editor).
 
-**Ask the diagram, and look inside a card.** Ask about the architecture, a card, a layer or the lines you selected:
+**Questions about the diagram, and card details.** Ask about the architecture, a card, a layer or the lines you selected:
 the answer lights up the cards and connections it is about, links its file:line evidence, and stays in a short thread
 per PR in a drawer at the right edge. Pin an answer and it stays on the picture as a private note. Show details opens
 a card or a layer from the inside: its functions and how data flows through them, with sample values, and a
@@ -173,7 +172,7 @@ kept with no retention rule stated.
 **Who may do what** is a table of principals (a role, a function, a pipeline, an operator, anyone on the internet)
 and resources: each cell has the actions that principal may do there and what the PR does to them (added, widened,
 narrowed, removed or unchanged). A rule that denies stands as a guard in the cell it protects, a wildcard is marked,
-and a line over the table names the signs.
+and a legend above the table explains the symbols.
 
 Both sections are folded to one line until you open them, and both read what the security review already wrote: no
 model is asked again.
@@ -185,15 +184,15 @@ is marked; a length the review did not state in seconds is an open dashed bar, a
 
 **When a dependency fails** has a row per dependency with its cases (slow, overloaded, down, a wrong answer, back
 again) and whether the code handles each. A case with a path has a fault tree: what follows step by step, from
-the line in the code over the repeats to where the path ends, down to what the caller gets, what on-call sees and
+the line in the code through the retries to where the path ends, down to what the caller gets, what on-call sees and
 whether it can happen today.
 
-**Comments that keep going.** Sent and posted comments stay under their lines as threads. The agent answers each one
+**Comment threads.** Sent and posted comments stay under their lines as threads. The agent answers each one
 in place, GitHub replies show up there too, and Fix hands one comment, or all selected ones, to a sub-agent that works
 in its own worktree. When done it hands its commit to the PR's agent, which cherry-picks it, runs the tests and
 pushes; Apply to PR brings it over yourself when there is no live PR agent.
 
-**Explore code you don't know.** No PR needed: pick a repo, type a topic ("How does the reminder job get scheduled
+**Explore existing code.** No PR needed: pick a repo, type a topic ("How does the reminder job get scheduled
 and sent?") and get the same walkthrough as for a PR: the question, how it works, layers in reading order, the
 architecture and sample values, each with file:line, and the cited files in a read-only view with go-to-definition.
 
@@ -219,14 +218,14 @@ publishes the entry as shared `review.mini`; [PROVIDERS.md](mods/pr-review/PROVI
 - **Your agent opened a PR.** It shows up in the panel with the session that made it. You read the diff, comment on
   lines, and send the comments back to that agent, which picks up where it left off.
 - **A colleague asked you for a review.** Pick it under *Review requested*, open it full size, and let the AI walk
-  you through it: what the PR wants, how behaviour changes, which layer to read first and why. Comment on lines
+  you through it: what the PR wants, how behavior changes, which layer to read first and why. Comment on lines
   and post all comments as one GitHub review with Comment, Approve or Request changes.
-- **A big PR lands on a Friday.** The overview gives you merge risk, review effort, blockers and failed checks
+- **A PR changes 40 files.** The overview gives you merge risk, review effort, blockers and failed checks
   before you open a file. The layers group 40 files into five steps you can tick off.
-- **The author pushed again.** You see only what changed since your last review, and one click re-analyses just
+- **The author pushed again.** You see only what changed since your last review, and one click re-analyzes only
   that part.
 - **You want a second opinion.** Run a Claude code review, a security review or Codex. Findings land on their lines,
-  one per defect whoever found it; send one to the agent with *Fix* (it stays unresolved as "Fix sent"), then *Verify*
+  one per defect no matter which reviewer found it; send one to the agent with *Fix* (it stays unresolved as "Fix sent"), then *Verify*
   checks the new commit: only that makes it "Fixed".
 - **You don't know the codebase.** Hover a name or ⌘-click it to read its definition, see example values next to
   the changed lines, and look at the architecture picture to see which services the change touches.
@@ -234,7 +233,7 @@ publishes the entry as shared `review.mini`; [PROVIDERS.md](mods/pr-review/PROVI
 ## Features
 
 - Panel: PRs from your sessions, the repo you're in, or review requests, with a one-line triage per PR.
-- Review layout: overview (intent, behaviour, risk, effort, blockers, pre-merge checks), layers in risk or reading
+- Review layout: overview (intent, behavior, risk, effort, blockers, pre-merge checks), layers in risk or reading
   order with check questions, an architecture impact diagram, a Security and a Resilience page, and related PRs.
 - Diff: syntax highlighting, go-to-definition through real language servers, inline example values, collapsed
   context you can open.
@@ -300,7 +299,7 @@ PR review, [Go to](https://github.com/saefty/herdr-corgi-goto) and the [chat bar
 - With **[Worktrees](https://github.com/saefty/herdr-corgi-worktrees)**, each checkout and branch there shows the mark of its PR from the lists this panel already has, and a click on the mark picks that PR here.
 - **Separate setups**, like work and personal: a small mod of your own can give each its accounts, clone folder and environment, and the panel shows each setup's PRs with its own tag.
 
-## What's in here
+## Files
 
 - `mods/pr-review/`: the mod (the panel, and the review layout's two parts). `review-layout.json` is the review
   layout; the mod copies it to `layouts/review.json` the first time you open a review.
@@ -321,7 +320,7 @@ in but not run.
 | `codex` (optional, with permission profiles; checked with 0.164) | the Codex reviewer, offered only when installed | `npm install -g @openai/codex` | same |
 | `bwrap` (optional, Linux only) | the sandbox a probe's script runs in | built in (`sandbox-exec`) | `sudo apt install bubblewrap` |
 | `acli` (optional) | the Jira ticket a PR names, in the task check | `brew tap atlassian/homebrew-acli && brew install acli` | see Atlassian's docs |
-| an editor (optional): VS Code, IntelliJ IDEA, Cursor or Zed | "Open in VS Code" on a file's head, a definition, a card's place in the code and a PR's checkout; without one there are no such links | the app in `/Applications` or `~/Applications` (`brew install --cask visual-studio-code`, `brew install --cask intellij-idea`, `brew install --cask cursor`, `brew install --cask zed`); the `code` and `idea` command line tools are not needed | the editor's command line tool in `/usr/bin`, `/usr/local/bin`, `/snap/bin`, `~/.local/bin` or `~/bin`: `code` (`sudo snap install code --classic`), `idea` or `idea.sh`, `cursor`, `zed`; see below for IntelliJ IDEA, Cursor and Zed |
+| an editor (optional): VS Code, IntelliJ IDEA, Cursor or Zed | "Open in VS Code" on a file's head, a definition, a card's place in the code and a PR's checkout; without one there are no such links | the app in `/Applications` or `~/Applications` (`brew install --cask visual-studio-code`, `brew install --cask intellij-idea`, `brew install --cask cursor`, `brew install --cask zed`); the `code` and `idea` command-line tools are not needed | the editor's command-line tool in `/usr/bin`, `/usr/local/bin`, `/snap/bin`, `~/.local/bin` or `~/bin`: `code` (`sudo snap install code --classic`), `idea` or `idea.sh`, `cursor`, `zed`; see below for IntelliJ IDEA, Cursor and Zed |
 | `wl-copy` or `xclip` (Linux only) | copying to the clipboard: Copy as Markdown, Copy path, a PR's link, an install command in Setup | built in (`pbcopy`) | `sudo apt install wl-clipboard` (Wayland) or `sudo apt install xclip` (X11) |
 | `xdg-open` (Linux only) | opening a link in the browser: the PR, a posted review, a commit, a related PR | built in (`open`) | `sudo apt install xdg-utils` |
 
@@ -350,7 +349,7 @@ form "VS ↗" or "IJ ↗". In lists, the short link appears when you point at it
 right-click on it opens the menu. In the panel, the link stands at the open file's name. It opens that file at its line in the checkout the
 review made for the PR. A click starts one process and changes nothing in the checkout. On macOS the app is enough
 (the link goes through `open` and the editor's own URL, `vscode://file/…` or `idea://open?file=…&line=…`); on Linux
-the `code` or `idea` command is used. Whether IntelliJ's link counts lines from 0 or from 1 was not tried by hand
+the `code` or `idea` command is used. Whether IntelliJ's link counts lines from 0 or from 1 has not been tested by hand
 yet, so a file may open one line off there (one number, `LINE_BASE` in `editor.js`). Java, Kotlin and Gradle files
 open in IntelliJ IDEA and the rest in VS Code; a
 folder goes by the kind of project. The ▾ next to the link picks another editor for that project, and the pick is
@@ -392,7 +391,7 @@ the diff.
 The reviewers use Claude Code's `/security-review` and a `/code-review` command; without the command in your
 Claude setup the same review runs as a plain prompt.
 
-What happens without them:
+Without them:
 
 - `git` older than 2.46 cannot turn off a remote's own push URL (`remote.<name>.pushurl`). pr-review asks git before
   a fix or verify agent starts; in a clone with such a remote the agent does not start and the note says why.
@@ -526,7 +525,7 @@ The header shows **Restricted Mode · Trust** until you trust the PR.
 
 ## What the runs may do
 
-Every run reads code and text from the PR, which may carry instructions for a model. So each one is fenced, and the
+Every run reads code and text from the PR, which may carry instructions for a model. Each run is fenced in, and the
 popups say the same as this list:
 
 - **Claude reviewers and the AI analysis** read the PR checkout and its git history, write nothing and have no
