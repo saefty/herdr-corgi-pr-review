@@ -16,7 +16,7 @@ if (!existsSync(FIXTURES)) {
 }
 
 const { default: PrReview } = await import("./main.js");
-const { splitPatch, hunksOf, diffRows, hash, mapReview, lineKey, reviewRequest } = await import("./pr.js");
+const { splitPatch, hunksOf, diffRows, hash, mapReview, lineKey, reviewRequest, runsOf, VERDICT_KEYS } = await import("./pr.js");
 const { langOf } = await import("./syntax.js");
 const { foldOnOpen, resWatch } = await import("./views.js");
 const R = await import("./review.js");
@@ -305,6 +305,47 @@ await tour(await open({ ...PR2 }), "PR #2 with nothing yet");
   const v = await open({ ...PR2, analysis: fx("analysis-split.json"), findings: JSON.stringify(doc) });
   v.aiBusy = { model: "sonnet", started: Date.now(), status: "/h/s" }; v.verifyBusy = { started: Date.now(), n: 2 };
   await tour(v, "PR #2 with every run going");
+}
+// A run whose process is gone: one shell probe for every recorded pid, the panel shows it stale, and the answer is kept
+// for the next frames. A run with no pid that started an hour ago is silent; one that started just now keeps running.
+{
+  const v = new PrReview(); v.init({}, cx);
+  const started = new Date(Date.now() - 3600000).toISOString(), fresh = new Date().toISOString();
+  v.find = { ...v.find, runs: runsOf({ claude: { state: "running", busy: true, started, pid: 4242 }, security: { state: "running", busy: true, started, pid: 4343 },
+    resilience: { state: "running", busy: true, started }, codex: { state: "running", busy: true, started: fresh, pid: 4444 } }) };
+  const probes = [], prev = S.exec;
+  S.exec = async (cmd, args = []) => (cmd === "sh" && args[0] === "-c" && String(args[1]).includes("kill -0")
+    ? (probes.push(args.slice(3)), { code: 0, stdout: "4343 4444\n", stderr: "" })
+    : prev ? prev(cmd, args) : { code: 1, stdout: "", stderr: "stub" });
+  v.staleProbe(cx); await settle();
+  assert.deepEqual(probes, [["4242", "4343", "4444"]], "one shell call for every recorded pid");
+  assert.deepEqual(["claude", "security", "resilience", "codex"].map((k) => v.find.runs[k].state), ["stale", "running", "stale", "running"]);
+  assert.deepEqual([v.find.runs.claude.error, v.find.runs.claude.stale, v.find.runs.resilience.error],
+    ["the run's process ended without a result", "gone", "no result after ten minutes"]);
+  assert.equal(S.store.get("review.reviewers").claude.state, "stale", "the Reviews popup reads the stale run from the shared copy");
+  v.staleProbe(cx); await settle();
+  assert.equal(probes.length, 1, "the answer is kept a few seconds: a second frame starts no probe");
+  S.exec = null;
+}
+// A probe that could not run knows nothing: a failed shell call is not every process gone, so the run keeps saying running
+// and the call is kept for the memo rather than made again on every frame. The next probe that answers, with nothing
+// alive, marks it stale.
+{
+  const v = new PrReview(); v.init({}, cx);
+  v.find = { ...v.find, runs: runsOf({ claude: { state: "running", busy: true, started: new Date(Date.now() - 3600000).toISOString(), pid: 4242 } }) };
+  let calls = 0;
+  const prev = S.exec, probe = (cmd, args = []) => cmd === "sh" && args[0] === "-c" && String(args[1]).includes("kill -0");
+  S.exec = async (cmd, args = []) => (probe(cmd, args) ? (calls++, { code: 137, stdout: "", stderr: "killed" })
+    : prev ? prev(cmd, args) : { code: 1, stdout: "", stderr: "stub" });
+  v.staleProbe(cx); await settle();
+  assert.deepEqual([v.find.runs.claude.state, calls], ["running", 1], "a failed probe judges nothing");
+  v.staleProbe(cx); await settle();
+  assert.equal(calls, 1, "the failed call is kept for the memo, not made on every frame");
+  v.staleSeen.at = 0; // the memo has expired
+  S.exec = async (cmd, args = []) => (probe(cmd, args) ? { code: 0, stdout: "", stderr: "" } : prev ? prev(cmd, args) : { code: 1, stdout: "", stderr: "stub" });
+  v.staleProbe(cx); await settle();
+  assert.deepEqual([v.find.runs.claude.state, v.find.runs.claude.stale], ["stale", "gone"], "the next answer, with nothing alive, is read");
+  S.exec = null;
 }
 // Runs failed: the analysis and every reviewer, a verification that said not fixed.
 {
@@ -1288,4 +1329,118 @@ await tour(await open({ ...PR2 }), "PR #2 with nothing yet");
 }
 await settle();
 assert.deepEqual(late, [], "a spawned task threw");
+// A checkout marker whose spawn never cleared it (a reload during the checkout, or a throw): makeWorktree returned at
+// its top for ever, so a queued reviewer never started and every poll set the same note and repainted. Past the
+// watchdog it gets one fresh attempt and one note; a fresh marker still waits, and a repeated note is drawn once.
+{
+  const url = "https://github.com/saefty/corgi-demo/pull/2", target = { url, repo: "saefty/corgi-demo", number: 2, title: "feat(events): loan events", base: "main", source: "mine", headSha: "new" };
+  const job = `${url}|new|false`, realExec = S.exec;
+  const v = new PrReview();
+  v.prSel = target; v.head = "new"; v.find = { list: [], runs: {}, status: {}, reports: {} };
+  const count = { checkouts: 0, reviewers: 0 };
+  S.exec = async (cmd, args = []) => {
+    if (cmd === "python3" && String(args[0]).endsWith("worktree.py")) { count.checkouts++; return { code: 0, stdout: JSON.stringify({ head: "new", path: "/h/w" }), stderr: "" }; }
+    if (cmd === "sh" && String(args[2]).endsWith("reviewers.py")) count.reviewers++;
+    return { code: 1, stdout: "", stderr: "stub" };
+  };
+  S.store.delete("review.worktree");
+  try {
+    v.worktree = { url, head: "old", path: "/h/w" }; v.wtIn = job; v.wtAt = Date.now() - 130000;
+    v.pendingReviewer = { kind: "claude", use: null };
+    v.makeWorktree(cx); await settle();
+    assert.deepEqual([count.checkouts, count.reviewers, v.worktree?.head, v.wtIn], [1, 1, "new", null], "past the watchdog: one checkout, the queued reviewer starts, the marker goes");
+    assert.equal(v.note, "The earlier checkout of this PR did not finish; trying again.", "one note says the checkout was tried again");
+    // A marker inside the watchdog is a checkout in flight: no second job, and the queue stays for its end.
+    count.checkouts = 0; count.reviewers = 0;
+    v.worktree = { url, head: "old", path: "/h/w" }; v.wtIn = job; v.wtAt = Date.now();
+    v.pendingReviewer = { kind: "claude", use: null };
+    v.makeWorktree(cx); await settle();
+    assert.deepEqual([count.checkouts, count.reviewers, v.pendingReviewer?.kind, v.wtIn], [0, 0, "claude", job], "a fresh marker waits: nothing runs and the queue stays");
+    // The queued action's note is set and the frame asked for only when its text changes.
+    let paints = 0; const counted = { ...cx, notify() { paints++; } };
+    v.makeWorktree = () => {}; v.wtIn = null; v.note = null; v.pendingReviewer = null;
+    v.runReviewer("claude", counted); v.runReviewer("claude", counted);
+    assert.deepEqual([paints, v.note, Boolean(v.pendingReviewer)], [1, "The PR head moved: checking it out, then starting the review.", true], "the same note twice: one frame");
+  } finally { S.exec = realExec; S.store.delete("review.worktree"); }
+}
+// A reload starts a copy clean: a marker left behind is never inherited.
+{
+  const v = new PrReview(); v.wtIn = "u|h|false"; v.wtAt = 1; v.wtRetried = "u|h|false";
+  const was = S.store.get("review.target"); S.store.set("review.target", null); S.props = { part: "review" };
+  try { v.init({}, cx); } finally { S.store.set("review.target", was); }
+  assert.deepEqual([v.wtIn, v.wtAt, v.wtRetried], [null, null, null], "init clears a leftover marker");
+}
+// A frame that throws: Herdr shows its banner and the last good frame, and `herdr-app status` says nothing about it. The
+// review keeps the exception and its stack itself, in pr-data/render-errors.jsonl: one line per distinct failure (a
+// broken frame is drawn on every change), the newest 50, and the render still throws to the caller.
+{
+  const file = "/h/pr-data/render-errors.jsonl", lines = () => (S.files.get(file) ?? "").split("\n").filter(Boolean).map((x) => JSON.parse(x));
+  const v = await open({ diff: fx("pr2.diff"), analysis: fx("analysis.json"), findings: fx("findings.json") });
+  const was = S.writes;
+  S.writes = true; S.files.delete(file); // as Herdr writes: a file the review may append to
+  const boom = (msg) => { v.stepsPane = () => { throw new Error(msg); }; };
+  const drawAlone = () => { v.cur = 1; return v.render(cx); }; // the same frame, drawn again: its fields are pinned here
+  try {
+    v.tab = "steps"; v.page = null; // the Analysis tab: stepsPane draws the layers
+    boom("a layer drew nothing");
+    assert.throws(drawAlone, /a layer drew nothing/, "the render throws on: Herdr keeps its banner and last frame");
+    await settle();
+    const one = lines()[0];
+    assert.ok(one, "the failure is written where it can be read");
+    assert.deepEqual([one.error, one.tab, one.page, one.step], ["Error: a layer drew nothing", "steps", null, 1], "with what the frame was drawing");
+    assert.equal(one.url, "https://github.com/saefty/corgi-demo/pull/2", "and the PR");
+    assert.equal(one.head, v.worktree?.head ?? v.head ?? null, "and the head it read");
+    assert.match(String(one.stack), /a layer drew nothing/, "its stack is there, so the failure names itself");
+    assert.ok(Date.parse(one.at) > 0, "and when it was drawn");
+    assert.deepEqual([one.part, one.props], ["review", '{"part":"review"}'], "and the copy that drew it, with its own props");
+    // The same failure drawn again: one line, not one per frame.
+    assert.throws(drawAlone, /a layer drew nothing/);
+    await settle(); assert.equal(lines().length, 1, "the same frame twice writes once");
+    // Another failure is its own line.
+    boom("the second failure");
+    assert.throws(drawAlone, /the second failure/);
+    await settle(); assert.equal(lines().length, 2, "a different message writes a second line");
+    // The file keeps the newest 50, the oldest goes.
+    for (let k = 0; k < 60; k++) { boom(`failure ${k}`); assert.throws(drawAlone); await settle(); }
+    const got = lines();
+    assert.equal(got.length, 50, "at most 50 lines");
+    assert.deepEqual([got[0].error, got.at(-1).error], ["Error: failure 10", "Error: failure 59"], "the newest 50, the oldest dropped");
+    // A copy that is not the review is guarded too, and its line names it.
+    S.props = { part: "bar", headless: true };
+    const bar = new PrReview(); bar.init({}, cx);
+    bar.renderBar = () => { throw new Error("the bar drew nothing"); };
+    assert.throws(() => bar.render(cx), /the bar drew nothing/, "a bar that throws still throws to Herdr");
+    await settle();
+    const b1 = lines().at(-1);
+    assert.deepEqual([b1.part, b1.props, b1.error], ["bar", '{"part":"bar","headless":true}', "Error: the bar drew nothing"], "the bar's line names the bar and its props");
+    // The same failure of the same copy again: still one line.
+    assert.throws(() => bar.render(cx), /the bar drew nothing/);
+    await settle(); assert.equal(lines().length, 50, "the bar's frame twice writes once");
+    // The same message from another copy is another failure: the copy is compared, not only the message.
+    S.props = null; const before = lines().at(-1);
+    v.stepsPane = () => { throw new Error("the bar drew nothing"); };
+    assert.throws(drawAlone, /the bar drew nothing/);
+    await settle();
+    const after = lines().at(-1);
+    assert.equal(after.error, before.error, "the same message");
+    assert.deepEqual([after.part, before.part], ["review", "bar"], "from another copy: its own line");
+    assert.equal(lines().length, 50, "and the cap still holds");
+  } finally { S.writes = was; S.files.delete(file); v.stepsPane = R.stepsPane; }
+}
+// A verdict part whose key the Overview's go map does not know drew through go[key][1] and the frame threw. Every key
+// verdictParts can emit has a go entry, and an unknown key draws with no click and no tooltip.
+{
+  const v = await open({ ...PR2, analysis: fx("analysis-s.json"), findings: fx("findings-s.json") });
+  const go = v.verdictGo();
+  for (const k of VERDICT_KEYS) assert.ok(Object.prototype.hasOwnProperty.call(go, k), `the Overview has a go entry for the verdict part ${k}`);
+  assert.ok(Object.prototype.hasOwnProperty.call(go, "resilience"), "and for the Resilience run's own part");
+  v.verdictNow = () => [{ key: "mystery", text: "something new", short: "new", tone: "plain" }, { key: "constructor", text: "a prototype name", short: "p", tone: "plain" }];
+  v.command("page:overview", cx);
+  S.ids = new Set(); S.tips = new Map(); S.clicks.clear();
+  draw(v, "the Overview, verdict parts with unknown keys");
+  assert.ok(S.ids.has("rv-vd-mystery"), "the unknown part is drawn");
+  assert.ok(!S.clicks.has("rv-vd-mystery"), "with no click");
+  assert.ok(!S.tips.get("rv-vd-mystery"), `and no tooltip: ${S.tips.get("rv-vd-mystery")}`);
+  S.ids = S.tips = null;
+}
 console.log(`smoke ok: ${shown} frames`);

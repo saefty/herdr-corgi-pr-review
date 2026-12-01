@@ -46,6 +46,22 @@ assert.equal(isStale(mine, "h1", codeOf(pushed, mine)), false, "same head");
 assert.equal(isStale({ ...mine, head: null }, "h2", codeOf(pushed, mine)), true, "head unknown then: the text decides");
 assert.equal(isStale({ ...mine, code: undefined }, "h2", "x"), false, "an old comment without a record");
 assert.equal(isStale(mine, "h2", undefined), false, "its lines are not in the diff now");
+// A head the host reports against the one a checkout or an analysis was made for.
+assert.equal(pr.headMoved("a1", "a1"), false, "the same head");
+assert.equal(pr.headMoved("a1", "a2"), true, "the PR moved on");
+assert.equal(pr.headMoved(null, "a2"), false, "no PR head: nothing to compare");
+assert.equal(pr.headMoved("a1", null), false, "no checkout head: nothing to compare");
+assert.equal(pr.headMoved(undefined, undefined), false, "neither known");
+assert.equal(pr.headMoved("a1", undefined), false, "a checkout head that is not known yet");
+// A checkout marker whose spawn is gone: but only when it names this job, and past the watchdog unless the copy has
+// no start time at all. A marker inside the watchdog is a checkout still in flight, and one for another job is not
+// this attempt's to clear.
+assert.equal(pr.checkoutAbandoned({ job: "u|h|false", running: "u|h|false", at: 1000, now: 1000 + 1000 }), false, "fresher than the watchdog");
+assert.equal(pr.checkoutAbandoned({ job: "u|h|false", running: "u|h|false", at: 1000, now: 1000 + pr.WATCHDOG }), false, "exactly at the watchdog");
+assert.equal(pr.checkoutAbandoned({ job: "u|h|false", running: "u|h|false", at: 1000, now: 1000 + pr.WATCHDOG + 1 }), true, "older than the watchdog");
+assert.equal(pr.checkoutAbandoned({ job: "u|h|false", running: "u|h|false", now: 999999 }), true, "no start time: an older copy");
+assert.equal(pr.checkoutAbandoned({ job: "u|h|false", running: "u|h|true", at: 1000, now: 999999 }), false, "another job's marker");
+assert.equal(pr.checkoutAbandoned({ job: "u|h|false", at: 1000, now: 999999 }), false, "nothing running");
 
 const review = buildReview({ pr: { number: 7, title: "Fix" }, comments: [{ file: "a.js", ...gone, hunk: "-c", text: "Why removed?" }, { file: "b.js", text: " Name? " }] });
 assert.equal(review, "PR #7 \"Fix\": code review with 2 points. Work through the points one by one: answer questions, make the requested changes. At the end, say briefly per point what you did." +
@@ -479,16 +495,37 @@ console.log("ok");
   assert.ok(m.findings[0].ids.includes(now.asks[0].findings[0]), "an ask finds its finding through ids");
   assert.deepEqual(findingFacts(m.findings[1]), { impact: null, effect: "", preconditions: [], certainty: null, criteria: [], breaks: null, effort: null, reachable_from: [], reachability: null, introduced_here: null, path_certainty: null, path_why: "", reach_conflict: null });
   // Reviewer runs: the state as written, or derived for an entry from before it was.
-  const runs = runsOf({ a: { busy: true, started: "t" }, b: { at: "t", count: 0 }, c: { error: "boom", at: "t" }, d: { state: "failed", error: "x" }, e: { state: "done", scope: { read: ["a.py"], checked: [], skipped: [] }, at: "t" }, f: {} });
-  assert.deepEqual(Object.values(runs).map((r) => r.state), ["running", "done", "failed", "failed", "done", null]);
-  assert.deepEqual([runs.b.scope, runs.b.error, runs.b.count, runs.e.scope.read, runs.d.error], [null, null, 0, ["a.py"], "x"]);
+  const runs = runsOf({ a: { busy: true, started: "t" }, b: { at: "t", count: 0 }, c: { error: "boom", at: "t" }, d: { state: "failed", error: "x" }, e: { state: "done", scope: { read: ["a.py"], checked: [], skipped: [] }, at: "t" }, f: {}, g: { state: "stale", error: "gone" } });
+  assert.deepEqual(Object.values(runs).map((r) => r.state), ["running", "done", "failed", "failed", "done", null, "stale"]);
+  assert.deepEqual([runs.b.scope, runs.b.error, runs.b.count, runs.e.scope.read, runs.d.error, runs.g.error], [null, null, 0, ["a.py"], "x", "gone"]);
   assert.deepEqual(runsOf(undefined), {});
   console.log("ok analysis fields");
 }
 
+// A run that says running while nothing runs it: its process is gone, or it recorded no pid and started more than ten
+// minutes ago with no result. A young run, or a pid the probe could not check, stays running.
+{
+  const { runIsStale } = await import("./pr.js");
+  const start = "2026-11-27T09:57:00+0100", at = Date.parse(start), now = at + 3600000;
+  const run = (x = {}) => ({ state: "running", started: start, ...x });
+  assert.equal(runIsStale({ run: run({ pid: 41 }), alive: true, now }), false, "alive: running");
+  assert.equal(runIsStale({ run: run({ pid: 41 }), alive: false, now }), "gone", "a recorded pid that is gone");
+  assert.equal(runIsStale({ run: run({ pid: 41 }), alive: undefined, now }), false, "a pid the probe could not check is not judged");
+  assert.equal(runIsStale({ run: run({ pid: "41" }), alive: false, now }), "gone", "a pid written as text");
+  assert.equal(runIsStale({ run: run(), now }), "silent", "no pid and an hour with no result");
+  assert.equal(runIsStale({ run: run({ pid: 41 }), alive: false, now: at + 20000 }), false, "younger than 30 s: running, even with a dead pid");
+  assert.equal(runIsStale({ run: run(), now: at + 20000 }), false, "no pid and young");
+  assert.equal(runIsStale({ run: run(), now: at + 9 * 60000 }), false, "no pid and under ten minutes");
+  for (const state of ["done", "failed", "stale", null]) assert.equal(runIsStale({ run: { state, started: start, pid: 41 }, alive: false, now }), false, `a ${state} run is never stale`);
+  assert.equal(runIsStale({ run: { state: "running", started: "not a date", pid: 41 } }), false, "a start that cannot be read is not judged");
+  assert.equal(runIsStale({ run: undefined, alive: false, now }), false);
+  assert.equal(runIsStale({}), false);
+  console.log("ok stale runs");
+}
+
 {
   // The Overview: the task check as one list, the verdict line, the copied review state, a stacked PR.
-  const { taskList, taskHead, verdictParts, reviewState, certaintyLine, severityTip, componentLine, mergeBlockers, triageOf, doesList, checkGroups, costLine } = await import("./pr.js");
+  const { taskList, taskHead, verdictParts, VERDICT_KEYS, reviewState, certaintyLine, severityTip, componentLine, mergeBlockers, triageOf, doesList, checkGroups, costLine } = await import("./pr.js");
   const f = (id, severity, extra = {}) => ({ id, ids: [id], severity, title: `T ${id}`, file: "a.py", line: 3, security: false, criteria: [], preconditions: [], certainty: null, impact: null, ...extra });
   const asks = [{ id: "c1", text: "one", state: "broken", why: "w1", acceptance: true, findings: ["f1"] }, { id: "c2", text: "two", state: "partly", why: "w2", acceptance: true, findings: [] },
     { id: "c3", text: "three", state: "met", why: "", acceptance: false, findings: [] }, { id: "x1", text: "more", state: "extra", why: "", acceptance: false, findings: [] }];
@@ -519,6 +556,14 @@ console.log("ok");
   assert.equal(verdictParts(taskList(asks, [f("a", "high", { security: true }), f("b", "low", { security: true }), f("c", "low", { security: true })], [], statusOf), {})[0].short, "⛨ 1 high");
   assert.equal(verdictParts(taskList([], [f("a", "low", { security: true }), f("b", "low", { security: true })], [], statusOf), {})[0].short, "⛨ 2");
   assert.deepEqual(verdictParts(list, counts, { failed: 1, toVerify: 2 }).slice(2).map((p) => [p.key, p.text, p.tone]), [["checks", "1 check failed", "plain"], ["verify", "2 fixes to verify", "plain"]]);
+  // VERDICT_KEYS is every key these inputs can emit: the Overview's go map is checked against it (test_smoke), and a
+  // new part must add its key here, so a part without an Overview entry fails in CI instead of in the window.
+  const keysOf = new Set();
+  for (const sec of [0, 1, 2]) for (const crit of [0, 1]) for (const unresolved of [0, 1]) for (const failed of [0, 1]) for (const toVerify of [0, 1]) {
+    const live = [...(sec === 0 ? [] : sec === 1 ? [f("s1", "high", { security: true })] : [f("s1", "high", { security: true }), f("s2", "low", { security: true })]), ...(unresolved ? [f("o1", "low")] : [])];
+    for (const p of verdictParts(taskList(crit ? [asks[2]] : [], live, [], statusOf), { unresolved: unresolved ? 1 : 0, security: sec }, { failed, toVerify })) keysOf.add(p.key);
+  }
+  assert.deepEqual([...keysOf].sort(), [...VERDICT_KEYS].sort(), "VERDICT_KEYS is every key verdictParts can emit");
   assert.equal(certaintyLine(all[0]), "Assumed, not checked · only if no token set and no authorizer");
   assert.equal(certaintyLine(f("x", "low", { certainty: "derived" })), "Derived from the code");
   assert.deepEqual([["The caller passes auth"], ["SQS redelivery"]].map((preconditions) => certaintyLine(f("x", "low", { preconditions }))), ["only if the caller passes auth", "only if SQS redelivery"]);
@@ -564,6 +609,7 @@ console.log("ok");
   assert.deepEqual([nc.areas, nc.assumptions.map((x) => x.id), nc.security], [["personal data"], ["s1"], "no findings"]);
   assert.equal(nc.text, "1 area not checked · 1 assumption · security review: no findings");
   assert.equal(notChecked({}).text, "0 areas not checked · 0 assumptions · security review: not run");
+  assert.equal(notChecked({ runs: { security: { state: "stale", error: "the run's process ended without a result" } } }).text, "0 areas not checked · 0 assumptions · security review: stale");
   // The attack surface in one line; the criteria are not repo rules.
   assert.equal(surfaceLine([{ kind: "route", public: true, opened_by_pr: true }, { kind: "queue", used: false }, { kind: "queue", used: true }], [{ area: "secrets", result: "not_checked" }]), "1 way in, 1 public, 1 opened here · 2 rights, 1 unused · secrets: not checked");
   assert.equal(surfaceLine([], []), null);

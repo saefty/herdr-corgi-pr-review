@@ -180,7 +180,8 @@ Explore shows Overview, Layers, Architecture and Files for a topic, without a di
 - The AI analysis never runs by itself: "Analyze with Sonnet" (or Opus) starts it detached; a spinner shows
   the time and the cost cap; it can take minutes. After a push, "Only new changes" analyses just the new commits.
 - `Reviews ▾` lists Claude code review, Security review and (when installed) Codex review with their last run;
-  Run starts one in the background on a checkout of the PR head; findings appear inline and under Findings.
+  Run starts one in the background on a checkout of the PR head; findings appear inline and under Findings. A run
+  whose process ended without a result shows `stale` there, with the reason and a `Run again` button.
 - `Fix with agent…` sends findings to an agent, which reports back per finding. The preview names the account's
   config folder, what the agent gets and may do, and that it cannot push (`git push` and `gh pr create` are denied).
   `Fix several…` lets you tick which findings one agent fixes together; security findings go one at a time. The finding reads "Fix sent" and stays
@@ -242,6 +243,10 @@ big PRs into cohort passes and a merge pass under one cap.
   and show the whole text as a tooltip.
 - A column with more than 7 cards keeps barycentre order only (no exhaustive crossing search).
 - Without the Claude `/code-review` command the Claude reviewer runs as a plain prompt.
+- A frame that throws is Herdr's banner ("This view could not be re-rendered; showing the last version that worked")
+  and nothing else: `herdr-app status` reports files and mods, never frames. The review writes each exception with its
+  stack to `pr-data/render-errors.jsonl` (one line per distinct failure, the newest 50), so a frame that breaks can be
+  read from outside.
 - Nothing installs programs: Setup only pre-types commands.
 
 - Explore trusts a folder only when it is your github.com repo or you trusted it; anything else starts in Restricted

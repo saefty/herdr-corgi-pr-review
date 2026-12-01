@@ -19,7 +19,7 @@ import { v_flex, h_flex, InputState, Input, Scrollbar, Editor, EditorState, Text
 import { focused, exec, hc, run, theme, settings, readTextFile, writeTextFile, shared, setShared, appHome, home, layout, props, watchFolder, nextCommand, checking } from "herdr";
 import { spaces, panes, agents, terminals, feed, feedIfAsked, whenFed } from "./live.js"; // never straight from Herdr: one read and this copy is drawn on every agent's status change
 import { diffRows, buildPrompt, splitPatch, selection, nextChange, lineLabel, anchorRow, buildReview, hunksOf, hash, uiLine, reviewRequest, mapReview, triageOf, isSecurity, withThreats, knownOf } from "./pr.js";
-import { parsePrRef, ghTarget, pruneSources, codeModel, windowActive, pollDue, pollAfter, tabName, linePairs, wordDiff } from "./pr.js";
+import { parsePrRef, ghTarget, pruneSources, codeModel, windowActive, pollDue, pollAfter, tabName, linePairs, wordDiff, headMoved } from "./pr.js";
 import { hostOfLink, parseRemote } from "./host.js";
 import * as C from "./context.js";
 import { tabArgs } from "./threads.js"; // a new Claude tab with the PR's text: no MCP servers
@@ -132,6 +132,31 @@ const pill = (id, t, label, click, on = false, tip = "", alt = "") => div().id(i
 // chip's copy empties a list of another view), and what a click on a mark runs: the wish to pick that PR here.
 const wtKey = () => `${Boolean(shared("worktrees.api"))}|${viewKey()}`; // what the published list depends on besides the PRs
 const wtList = (prs) => ({ at: Date.now(), view: viewKey(), run: [["pr-review.want:{repo}#{number}", {}]], prs });
+
+// Herdr says one sentence for a frame that threw ("This view could not be re-rendered; showing the last version that
+// worked") and `herdr-app status` reports files and mods, never frames: the review keeps its own exceptions in
+// pr-data/render-errors.jsonl, one JSON line per distinct failure ({at, url, head, tab, page, step, part, props, error,
+// stack}), so the frame that broke names itself later: part is the copy that drew it (panel for the main copy), props
+// its own props cut to 200 chars. A log that cannot be written is not a second failure: every step is guarded,
+// the newest 50 lines are kept, and a failure that repeats the last line is not written again (a broken frame is drawn
+// on every change, and each one throws).
+const RENDER_LOG = "pr-data/render-errors.jsonl", RENDER_KEEP = 50;
+const parsedLine = (text) => { try { return JSON.parse(text); } catch { return null; } };
+// The same failure: the message and where the frame was drawing. Its stack is not compared (its last frame is the caller's
+// line: in Herdr one place calls every render, so a repeat of a failure is that line again), and the time is not either.
+const sameRenderError = (a, b) => Boolean(a) && a.error === b.error && a.url === b.url && a.head === b.head
+  && a.tab === b.tab && a.page === b.page && a.step === b.step && a.part === b.part;
+async function appendRenderError(line) {
+  try {
+    const file = `${appHome()}/${RENDER_LOG}`;
+    for (let attempt = 0; ; attempt++) {
+      const before = await readTextFile(file).catch(() => null), lines = (before ?? "").split("\n").filter(Boolean);
+      if (sameRenderError(parsedLine(lines.at(-1) ?? ""), line)) return; // the same failure once more: it is already said
+      const text = `${[...lines, JSON.stringify(line)].slice(-RENDER_KEEP).join("\n")}\n`;
+      try { await writeTextFile(file, text, before ?? null); return; } catch (e) { if (attempt) return; } // a copy wrote it meanwhile: once more
+    }
+  } catch { /* the log is not worth a failure of its own */ }
+}
 
 export default class PrReview extends View {
   init(_props, cx) {
@@ -360,7 +385,7 @@ export default class PrReview extends View {
     return filesToDiff(files);
   }
 
-  // A shown PR's head, asked at most every PR_INFO_MS in the background; a new push marks it for a refresh.
+  // A shown PR's head, asked at most every PR_INFO_MS in the background; a new push moves the checkout and refreshes.
   checkHead(pr, cx) {
     const seen = this.heads.get(pr.url);
     if (seen && Date.now() - seen.at < PR_INFO_MS) return;
@@ -369,15 +394,30 @@ export default class PrReview extends View {
       const sha = await this.headOf(pr.url);
       if (!sha) return;
       this.heads.set(pr.url, { at: Date.now(), sha });
-      if (this.prSel?.url === pr.url && sha !== this.prSel.headSha) { this.prSel = { ...this.prSel, headSha: sha }; this.refresh(cx, true); }
+      if (this.prSel?.url === pr.url && sha !== this.prSel.headSha) this.applyHead(sha, cx);
     });
   }
 
-  // A PR's head from GitHub (gh pr view), null when gh can't say; asked once at a time per PR (a second ask shares it).
+  // A head the host reported (checkHead, or the review's ghTick): the diff and the checkout move to it, and an analysis
+  // made for the old commits says so instead of looking current. Nothing runs by itself.
+  applyHead(sha, cx) {
+    this.prSel = { ...this.prSel, headSha: sha };
+    this.headNote = this.ai && headMoved(sha, this.ai.head) ? "The PR head moved: this analysis is from the previous commits. Analyze again, or Only new changes." : null;
+    if (this.part === "review") this.makeWorktree(cx); // reviewers, the analysis and the whole files read this tree; the panel's diff comes from the host
+    this.refresh(cx, true);
+  }
+
+  // A PR's head from its host, null when the host can't say; asked once at a time per PR (a second ask shares it).
+  // GitHub answers `gh pr view`; a GitLab merge request answers mrs.py view, whose PR object carries headRefOid.
   headOf(url) {
     const busy = HEAD_ASKS;
-    if (!busy.has(url)) busy.set(url, exec("gh", ["pr", "view", url, "--json", "headRefOid"], { timeout: 30000 })
-      .then((v) => (v.code === 0 ? JSON.parse(v.stdout).headRefOid ?? null : null)).catch(() => null).finally(() => busy.delete(url)));
+    if (!busy.has(url)) {
+      const ask = (hostOfLink(url) === "gitlab"
+        ? exec("python3", [`${appHome()}/mods/pr-review/mrs.py`, "view", url], { timeout: 120000 })
+        : exec("gh", ["pr", "view", url, "--json", "headRefOid"], { timeout: 30000 }))
+        .then((v) => (v.code === 0 ? JSON.parse(v.stdout).headRefOid ?? null : null)).catch(() => null).finally(() => busy.delete(url));
+      busy.set(url, ask);
+    }
     return busy.get(url);
   }
 
@@ -414,6 +454,9 @@ export default class PrReview extends View {
   // change in the repo: no "…" while it runs, and nothing is drawn or replaced when the diff comes out the same.
   refresh(cx, force = false, quiet = false) {
     const { cwd } = location(), context = this.key(), picked = this.prSel;
+    // The checkout of this PR is behind the head its diff is for (a push): move it first, so nothing reads the old one.
+    // A space's own checkout is the person's tree and is not moved; makeWorktree returns at once at the wanted head.
+    if (picked && this.worktree?.url === picked.url && !this.worktree.local && headMoved(picked.headSha, this.worktree.head)) this.makeWorktree(cx);
     // One load per context. Another PR picked while a diff still loads starts its own at once (the older answer is
     // dropped where it arrives); before, the new title stood over the old PR's files until that load ended.
     if (this.loading && this.loadingFor === context) return;
@@ -421,7 +464,7 @@ export default class PrReview extends View {
     let unchanged = false;
     if (context !== this.context) {
       if (this.context && this.memo.has(this.context)) this.remember(this.context);
-      this.context = context; this.branchSig = null; this.root = null; this.files = []; this.open = null; this.rows = []; this.sel = null; this.selEnd = null; this.pr = null; this.error = null; this.patch = null; this.branchFiles = null; this.scrollRow = "top";
+      this.context = context; this.branchSig = null; this.root = null; this.files = []; this.open = null; this.rows = []; this.sel = null; this.selEnd = null; this.pr = null; this.error = null; this.patch = null; this.branchFiles = null; this.scrollRow = "top"; this.headNote = null; this.pendingReviewer = null;
       const hit = this.memo.get(context);
       if (hit) {
         Object.assign(this, hit.state);
@@ -1475,7 +1518,39 @@ export default class PrReview extends View {
   }
   stillListening(cx) { if (this.cmdAt && Date.now() - this.cmdAt > CMD_STALE) this.listen(cx, this.cmdRun, this.cmdRedraw); }
 
+  // A frame that throws is Herdr's banner and its last good frame, and nothing else says why: this is the why. The render
+  // is synchronous, so the line is written in a task; a field that is not there is null, and nothing here throws: the
+  // exception on its way to Herdr is the failure to report, not this.
+  recordRenderError(e, cx) {
+    try {
+      let propsText = null;
+      try { const json = JSON.stringify(props() ?? null); propsText = json == null ? null : json.slice(0, 200); } catch { /* props that cannot be read are null */ }
+      const line = { at: new Date().toISOString(), url: this.prSel?.url ?? null, head: this.worktree?.head ?? this.head ?? null,
+        tab: this.tab ?? null, page: this.page ?? null, step: Number.isInteger(this.cur) ? this.cur : null,
+        part: this.part ?? "panel", props: propsText, error: String(e), stack: e?.stack ?? null };
+      cx.spawn(() => appendRenderError(line));
+    } catch { /* nothing to record it with: Herdr's banner is unchanged */ }
+  }
+
+  // Every part's frame is guarded alike: a copy that throws before its own part is drawn (the bar, a popup, the mini,
+  // the panel) records its failure too. The guard is here, not around one branch, so no copy's frame is missed.
   render(cx) {
+    try {
+      return this.drawFrame(cx);
+    } catch (e) {
+      // An exception is not a stopped frame: it is kept (recordRenderError: its own line, since Herdr's banner says
+      // nothing more) and thrown on, so Herdr still shows that banner and the last frame that worked.
+      this.recordRenderError(e, cx);
+      throw e;
+    } finally {
+      // A frame that ended, by a return or an exception, is not the one Herdr stopped: only a frame cut before its
+      // end (not even a finally runs then) leaves drawing set for the next one to see.
+      this.drawing = false;
+    }
+  }
+
+  // ponytail: render's body, unchanged, under a wrapper instead of re-indenting 250 lines into one try.
+  drawFrame(cx) {
     this.stillListening(cx);
     if (this.announces && !shared("goto.handlers.review") && !this.announceQueued) {
       this.announceQueued = true;
@@ -1545,8 +1620,7 @@ export default class PrReview extends View {
       // drawing: still set from the frame before when Herdr stopped that one before its end (not even a finally runs then).
       this.frameCut(Boolean(this.drawing));
       this.drawing = true;
-      let el;
-      try { el = this.renderReview(cx); } finally { this.drawing = false; } // an exception is not a stopped frame
+      const el = this.renderReview(cx); // its exception is the whole frame's: render's catch keeps it
       layoutPump(cx); // the pictures laid out in this frame: the search for their better layout after it (stack.js), a timer only when one was
       return el;
     }

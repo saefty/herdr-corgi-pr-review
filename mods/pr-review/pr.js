@@ -76,6 +76,17 @@ export function codeOf(rows, { start, end, old }) {
 // (or one of the heads is unknown), and the same lines read otherwise now. Nothing recorded, or unknown now: not stale.
 export const isStale = (a, head, now) => a?.code != null && !(a.head && head && a.head === head) && now !== undefined && now.trim() !== String(a.code).trim();
 
+// The PR's head moved away from the head a checkout (or an analysis) was made for: both are known and they differ.
+// An unknown head on either side is nothing to compare, so it counts as no move.
+export const headMoved = (prHead, checkoutHead) => Boolean(prHead && checkoutHead && prHead !== checkoutHead);
+
+// How long a checkout may run before its marker counts as left behind: review.js makeWorktree clears wtIn when its
+// spawn ends, so a marker older than this belongs to a spawn that was interrupted (a reload) or threw.
+export const WATCHDOG = 120000;
+// A checkout marker for this job that no running spawn will clear. A copy from before the start time was recorded has
+// none, and counts as abandoned. Another job's marker is not this attempt's to clear.
+export const checkoutAbandoned = ({ job, running, at, now }) => Boolean(job && running === job && (!at || now - at > WATCHDOG));
+
 // The first row of the next (dir 1) or previous (-1) block of changed lines from row i; -1 when none.
 export function nextChange(rows, i, dir) {
   const starts = rows.map((r, j) => (r.kind === "+" || r.kind === "-") && !(rows[j - 1]?.kind === "+" || rows[j - 1]?.kind === "-") ? j : -1).filter((j) => j >= 0);
@@ -677,11 +688,26 @@ export function mergeFindings(findings, suspects = [], status = {}, publicFiles 
   return { findings: out, notes };
 }
 
-// The reviewer runs of the findings file, each with its state: running | done | failed (an entry from before it had
-// one is running while busy, failed with an error, done with a finish time), what it looked at (scope: {read,
-// checked: [{area, result, note}], skipped}, or null) and its error. No entry: it never ran.
+// The reviewer runs of the findings file, each with its state: running | done | failed | stale (an entry from before it
+// had one is running while busy, failed with an error, done with a finish time), what it looked at (scope: {read,
+// checked: [{area, result, note}], skipped}, or null) and its error. No entry: it never ran. stale: a run the panel
+// found ended without a result (runIsStale), never a state the file holds.
 export const runsOf = (runs) => Object.fromEntries(Object.entries(runs ?? {}).map(([k, r]) => [k, { ...r,
-  state: ["running", "done", "failed"].includes(r.state) ? r.state : r.busy ? "running" : r.error ? "failed" : r.at ? "done" : null, scope: r.scope ?? null, error: r.error ?? null }]));
+  state: ["running", "done", "failed", "stale"].includes(r.state) ? r.state : r.busy ? "running" : r.error ? "failed" : r.at ? "done" : null, scope: r.scope ?? null, error: r.error ?? null }]));
+
+// A run that still says running while nothing runs it: "gone" when its pid is recorded and the liveness probe found it
+// dead, "silent" when it recorded no pid (an older build, or a start that left no record) and started over ten minutes
+// ago with no result, false otherwise. alive: the probe's answer for run.pid (true: there, false: gone, undefined: the
+// probe did not check it, and then the run is not judged). A run younger than 30 s is never stale, whatever the probe
+// says: the panel shows it as running, as before.
+export const RUN_YOUNG_MS = 30000, RUN_SILENT_MS = 600000;
+export const runIsStale = ({ run, alive, now = Date.now() } = {}) => {
+  if (run?.state !== "running") return false;
+  const age = now - Date.parse(run.started ?? ""); // a start that cannot be read is not judged
+  if (!(age >= RUN_YOUNG_MS)) return false;
+  if (run.pid != null && run.pid !== "") return alive === false ? "gone" : false;
+  return age > RUN_SILENT_MS ? "silent" : false;
+};
 
 // The one way findings are counted (tab, bar, Overview, the Findings header): unresolved is open, recheck and fix
 // sent; high/medium/low and security count the unresolved ones, so the severities add up to `unresolved`.
@@ -1065,16 +1091,21 @@ const reachAssumed = (f) => (f.path_certainty ?? f.certainty) === "assumed";
 // ("⛨ 2 high · 0/5 criteria"), from the same parts so the two never disagree.
 // oldRules: the security run was made under older rules of the security view (secNote); the ⛨ count then says so
 // ("older rules, re-run"), in the line and in the bar, because what carries ⛨ through one of its threats may change.
+// Every key a part can carry, in the order the parts appear: the Overview draws one element per key and a test fails
+// when a key here has no entry in its go map, so a new part cannot first show up as a crash in the window.
+export const VERDICT_KEYS = ["security", "criteria", "findings", "checks", "verify"];
 export function verdictParts(l, c, { failed = 0, toVerify = 0, oldRules = false } = {}) {
   const sec = l.security, secHigh = sec.filter((f) => f.severity === "high").length, open = c.unresolved ? count(c.unresolved, "unresolved finding") : "No unresolved findings";
   const assumed = sec.filter(reachAssumed).length, old = oldRules ? " (older rules, re-run)" : ""; // words, not the noun "reach": that an attacker gets there is assumed
   const notes = [!assumed ? null : assumed === sec.length ? "assumed reachable" : `${assumed} assumed reachable`, oldRules && "older rules, re-run"].filter(Boolean), reach = notes.length ? ` (${notes.join("; ")})` : "";
-  return [sec.length === 1 && { key: "security", text: `1 security cause, ${sec[0].severity}${reach}`, short: `⛨ 1 ${sec[0].severity}${old}`, tone: "security" },
-    sec.length > 1 && { key: "security", text: `${sec.length} security causes, ${secHigh || "none"} high${reach}`, short: `${secHigh ? `⛨ ${secHigh} high` : `⛨ ${sec.length}`}${old}`, tone: "security" },
-    l.criteria > 0 && { key: "criteria", text: metText(l), short: `${l.met}/${l.criteria} criteria`, tone: l.met === l.criteria ? "ok" : "plain" },
-    !sec.length && !l.criteria && { key: "findings", text: open, short: open, tone: c.unresolved ? "plain" : "ok" },
-    failed > 0 && { key: "checks", text: `${count(failed, "check")} failed`, short: `${count(failed, "check")} failed`, tone: "plain" },
-    toVerify > 0 && { key: "verify", text: `${count(toVerify, "fix", "fixes")} to verify`, short: `${count(toVerify, "fix", "fixes")} to verify`, tone: "plain" }].filter(Boolean);
+  const parts = {
+    security: sec.length === 1 ? { key: "security", text: `1 security cause, ${sec[0].severity}${reach}`, short: `⛨ 1 ${sec[0].severity}${old}`, tone: "security" }
+      : sec.length > 1 ? { key: "security", text: `${sec.length} security causes, ${secHigh || "none"} high${reach}`, short: `${secHigh ? `⛨ ${secHigh} high` : `⛨ ${sec.length}`}${old}`, tone: "security" } : null,
+    criteria: l.criteria > 0 ? { key: "criteria", text: metText(l), short: `${l.met}/${l.criteria} criteria`, tone: l.met === l.criteria ? "ok" : "plain" } : null,
+    findings: !sec.length && !l.criteria ? { key: "findings", text: open, short: open, tone: c.unresolved ? "plain" : "ok" } : null,
+    checks: failed > 0 ? { key: "checks", text: `${count(failed, "check")} failed`, short: `${count(failed, "check")} failed`, tone: "plain" } : null,
+    verify: toVerify > 0 ? { key: "verify", text: `${count(toVerify, "fix", "fixes")} to verify`, short: `${count(toVerify, "fix", "fixes")} to verify`, tone: "plain" } : null };
+  return VERDICT_KEYS.map((k) => parts[k]).filter(Boolean);
 }
 
 // What the PR does, as a labeled list [[label, [{text, source?, evidence?}]]]: the analysis' whatChanged {adds,
@@ -1122,13 +1153,13 @@ export function verdictAction(rows) {
 
 // What nobody checked: the areas no run reports as checked (the analysis' and the reviewers' own reports; an area one
 // run checked is not counted), the unresolved findings that rest on an assumption, and how far the security review
-// got. → {areas, assumptions, security: "not run" | "running" | "failed" | "no findings" | "n findings", text}
+// got. → {areas, assumptions, security: "not run" | "running" | "stale" | "failed" | "no findings" | "n findings", text}
 export function notChecked({ ai = null, runs = {}, open = [] }) {
   const all = [...(ai?.scope?.checked ?? []), ...Object.values(runs ?? {}).flatMap((r) => r?.scope?.checked ?? [])];
   const seen = new Set(all.filter((c) => c.result !== "not_checked").map((c) => c.area));
   const areas = [...new Set(all.filter((c) => c.result === "not_checked" && !seen.has(c.area)).map((c) => String(c.area).replace(/_/g, " ")))];
   const assumptions = open.filter((f) => f.certainty === "assumed" || f.path_certainty === "assumed"), sr = runs?.security;
-  const security = !sr?.state ? "not run" : sr.state === "running" ? "running" : sr.state === "failed" ? "failed" : sr.count ? count(sr.count, "finding") : "no findings";
+  const security = !sr?.state ? "not run" : sr.state === "running" ? "running" : sr.state === "stale" ? "stale" : sr.state === "failed" ? "failed" : sr.count ? count(sr.count, "finding") : "no findings";
   return { areas, assumptions, security, text: `${count(areas.length, "area")} not checked · ${count(assumptions.length, "assumption")} · security review: ${security}` };
 }
 

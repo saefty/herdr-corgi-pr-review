@@ -15,7 +15,7 @@ import { exec, hc, run, focused, pickFolder, theme, settings, readTextFile, writ
 import { spaces, agents, terminals, watch } from "./live.js";
 import { shownName } from "./names.js";
 import { hostOfLink, parseLink } from "./host.js"; // never straight from Herdr (live.js says why)
-import { parseReports, findingStatus, mergeFindings, findingCounts, countLine, runsOf, fixPrompt, hash, touchReview, expireReviews, resumeFields, itemKeys, expandTabs, tokenAt } from "./pr.js";
+import { parseReports, findingStatus, mergeFindings, findingCounts, countLine, runsOf, runIsStale, fixPrompt, hash, touchReview, expireReviews, resumeFields, itemKeys, expandTabs, tokenAt } from "./pr.js";
 import * as C from "./context.js";
 import { hasTool, copyText, openUrl, loadSetup, readConfig, harnessSet } from "./setup-view.js";
 import { taskList, taskHead, verdictParts, reviewState, certaintyLine, severityTip, componentLine, doesList, checkGroups, costLine, alreadyThere, criteriaGroups, beforeMerge, verdictAction, notChecked, surfaceLine, realRules } from "./pr.js"; // the Overview page
@@ -28,7 +28,7 @@ import { highlightJob, highlightStep, highlightLines, langOf, firstLineOf, color
 import { lookup, warm, contents, where, setTrusted } from "./defs.js";
 import { recommendModel, tierSteps } from "./pr.js";
 import { diffRows, hunksOf, selection, uiLine, lineKey, rangeOf, MODELS, tierOf, codeModel, priceOf, reviewRequest, mapReview, suspectComment, stepKey, fileRows, fileTree, atLine, splitPatch, withSecurity, securityStart, fileKey, keepViewed, nextUnviewed, actionsJob, failedLog, ciPrompt, linePairs, wordDiff } from "./pr.js";
-import { ghTarget, lowValue, markReviewed, sinceBase, verifyCandidates, applyVerification, blastArch, preMergeChecks, mergeBlockers, triageOf } from "./pr.js";
+import { ghTarget, lowValue, markReviewed, sinceBase, verifyCandidates, applyVerification, blastArch, preMergeChecks, mergeBlockers, triageOf, headMoved, checkoutAbandoned } from "./pr.js";
 import { diffLines, inDiff, ghReview, lineThreads, suggestionBlock, buildReview, layoutPlan, specElements, diagramsState, codeOf, isStale } from "./pr.js";
 import { wheelStep, foldOnOpen, allocate, recenter, hsVisible, pastTop } from "./views.js";
 import { worst, byFocus, layerAccess, analysisAge, stateHints, noteRule, mergeGroups, mergeFirst, mergeHeld, runLabel, byCause, sessionCost, sessionDir, fixEstimate, fixCostLine } from "./views.js";
@@ -186,6 +186,12 @@ const ALL_REVIEWERS = { get claude() { return [codeReview(), "ansi5"]; }, securi
 Object.defineProperty(MD_SOURCE, "claude", { get: codeReview }); // Copy as Markdown names it the same way
 const REVIEWERS = { get claude() { return ALL_REVIEWERS.claude; }, security: ALL_REVIEWERS.security, resilience: ALL_REVIEWERS.resilience, codex: ALL_REVIEWERS.codex, analysis: ["Analysis", "ansi4"], ai: ["AI note", "ansi3"] }; // the same word as the one-line notes in the diff
 const reviewersNow = () => Object.entries(ALL_REVIEWERS).filter(([k]) => k !== "codex" || hasTool("codex"));
+// A reviewer run that says running while nothing runs it: the panel shows it as stale (pr.js runIsStale). The reason is
+// shown with the state and the row keeps a Run again; the findings file keeps "running", so a late answer still lands.
+const STALE = { gone: "the run's process ended without a result", silent: "no result after ten minutes" };
+// The liveness probe's last answer (this.staleSeen: {at, asked, live}), kept a few seconds, so a frame, a row or the
+// Reviews popup never starts its own probe: one livePids call answers for all of them.
+const PROBE_KEEP = 5000;
 // A finding's state words (pr.js findingStatus): "Fixed" only after a passed verification.
 const FSTATUS = { open: ["Unresolved", "muted"], progress: ["Fix sent", "ansi3"], fixed: ["Fixed", "ansi2"], dismissed: ["Dismissed", "dim"], recheck: ["Unresolved, line changed", "ansi3"] };
 const SEV = { high: "ansi1", medium: "ansi3", low: "ansi4" };
@@ -251,7 +257,8 @@ export function renderReviews() {
         + (k === "codex" ? (done ? " · Codex does not report its price" : "") : !r?.state ? (harness ? " · the harness sets its budget" : ` · capped at $${cap}`) : "") + (k === "security" && mine && meta.securityOffer ? `. ${meta.securityOffer}` : "");
       return row(k, label, c, line, r?.state === "failed", r?.state === "running" ? div().flex_none().child(SPIN[0]).frames(SPIN, 90)
         : pill(`rv-rrun-${k}`, t, runLabel(r, k === "codex" || !mine ? null : meta.prices?.[k] ?? null, "", true), () => { run(`pr-review.reviewer:${k}`); closeOverlay(props().overlay); }).flex_none()
-          .tooltip(k === "codex" ? `Run the codex CLI on the PR head, with its own login; its price is not reported. ${TH.CODEX_MAY} On someone else's PR in Restricted Mode it asks once first.` : harness ? `One review of the PR head with ${modelLabel(model())} through your harness command. It runs without the read-only, no-network and budget limits a Claude Code run has: your harness decides what it may read, write and reach.` : `One read-only review of the PR head with ${modelLabel(model())}, capped at $${cap}`));
+          .tooltip((k === "codex" ? `Run the codex CLI on the PR head, with its own login; its price is not reported. ${TH.CODEX_MAY} On someone else's PR in Restricted Mode it asks once first.` : harness ? `One review of the PR head with ${modelLabel(model())} through your harness command. It runs without the read-only, no-network and budget limits a Claude Code run has: your harness decides what it may read, write and reach.` : `One read-only review of the PR head with ${modelLabel(model())}, capped at $${cap}`)
+            + (r?.state === "stale" && pr?.url ? ` The run's own output is in ${findDir()}/${hash(pr.url)}.${k}.log.` : "")));
     }))
     .when(hasTool("codex") && codexChoices().length > 0, (e) => e.child(h_flex().px(8).gap(8).items_center()
       .child(div().text_size(TYPE.small).text_color(t.muted).child("Codex review model"))
@@ -477,6 +484,9 @@ const ago = (iso) => { const m = Math.round((Date.now() - Date.parse(iso)) / 600
 
 export const ReviewMode = {
   initReview(cx) {
+    // A marker from before a reload (or a spawn that threw) says a checkout runs when none does; makeWorktree could
+    // never start this job again. A copy starts clean.
+    this.wtIn = null; this.wtAt = null; this.wtRetried = null;
     this.tab = "files"; this.cur = 0; this.focusHunk = null; this.fsel = null; this.sug = null;
     this.ai = null; this.aiBusy = false; this.aiError = null; this.aiModel = null; this.diaBusy = null; this.diaError = null;
     this.prog = { visited: new Set(), checked: {}, handled: {}, seen: new Set() };
@@ -515,7 +525,7 @@ export const ReviewMode = {
     this.ghPoll = pollAfter(null, true, Date.now()); // opening asks GitHub (onSource, refresh): the first tick is GH_MS later
     cx.timer.every(60000, (cx) => this.ghTick(cx)); // a time check; GitHub at most every GH_MS (ghTick)
     cx.timer.every(20000, (cx) => this.fixCostTick(cx)); // a running fix agent's cost so far, from its session log
-    cx.timer.every(10000, (cx) => { this.proofTick(cx); this.probeTick(cx); }); // Verify with an agent and the probes: their answer files, while one runs
+    cx.timer.every(10000, (cx) => { this.proofTick(cx); this.probeTick(cx); this.staleTick(cx); }); // Verify with an agent, the probes and the reviewers' liveness: their answer files and processes, while one runs
     for (const [st, k] of [[this.draft, "draft"], [this.summary, "summary"], [this.itemEdit, "item"], [this.sendText, "send"]]) {
       st.on("focus", (_e, cx) => { this.typing = k; cx.notify(); });
       st.on("blur", (_e, cx) => { if (this.typing === k) this.typing = false; cx.notify(); });
@@ -806,9 +816,24 @@ export const ReviewMode = {
   // Herdr's folder for worktrees as its settings.json has it now (read when a checkout is made, as Herdr does).
   async wtDir() { return TH.worktreesDir(await readTextFile(`${appHome()}/settings.json`).catch(() => null), home()); },
 
+  // A note for a queued action: written, and a frame asked for, only when the copy does not say this already. A guard
+  // runs again at every poll, and setting the same text again redrew the copy for nothing (the flashing pane).
+  noteOnce(text, cx) {
+    if (this.note === text) return false;
+    this.note = text; cx.notify(); return true;
+  },
+
   makeWorktree(cx, clone = false) {
     const url = this.prSel.url, want = this.prSel.headSha ?? null, job = `${url}|${want}|${clone}`;
-    if (this.wtIn === job) return; // the same checkout is being made
+    if (this.wtIn === job) {
+      // The spawn that set this marker never cleared it (a reload during the checkout, or a throw before that line),
+      // so no completion will resume what waits. Past the watchdog it gets one fresh attempt, with its own note.
+      // A marker still inside the watchdog is a checkout in flight: its end resumes the queue, so only wait.
+      if (!checkoutAbandoned({ job, running: this.wtIn, at: this.wtAt, now: Date.now() }) || this.wtRetried === job) return;
+      this.wtRetried = job;
+      this.wtIn = null; this.wtAt = null;
+      this.noteOnce(`The earlier checkout of this ${hostOfLink(url) === "gitlab" ? "merge request" : "PR"} did not finish; trying again.`, cx);
+    }
     this.worktree = null;
     if (this.prSel.space && this.root) {
       this.worktree = { url, head: this.head, path: this.root, local: true }; putShared("review.worktree", this.worktree); this.applyTrust();
@@ -817,7 +842,7 @@ export const ReviewMode = {
     // A PR you didn't open may use the active space's checkout of its repo (cwd); your own PRs keep the dedicated clones.
     const local = this.prSel.source && this.root ? ["--local", this.root] : [];
     this.cloning = clone; this.checkout = { busy: true }; // shown at the top of the Analysis tab (stateHints)
-    this.wtIn = job;
+    this.wtIn = job; this.wtAt = Date.now();
     cx.spawn(async (cx) => {
       const roots = C.cloneRoots(ctxDoc(), this.ctxId(), this.cfg?.cloneRoot ?? "~/code").flatMap((d) => ["--root", d.replace(/^~(?=\/|$)/, home())]);
       const env = this.ctxEnv(this.ctxId()), argv = [...env, "python3", `${appHome()}/mods/pr-review/worktree.py`, url, ...roots, "--worktrees", await this.wtDir(), ...local, ...(clone ? ["--clone"] : [])];
@@ -826,7 +851,7 @@ export const ReviewMode = {
       const had = shared("review.worktree"), same = !clone && want && had?.url === url && had.head === want && !had.local && await worktreeAt(had.path, want);
       const r = same ? { code: 0, stdout: JSON.stringify({ head: want, path: had.path }) } : await exec(argv[0], argv.slice(1), { timeout: 600000 })
         .catch((e) => ({ code: 1, stderr: String(e) }));
-      if (this.wtIn === job) this.wtIn = null;
+      if (this.wtIn === job) { this.wtIn = null; this.wtAt = null; }
       this.cloning = false; this.checkout = null;
       if (this.prSel?.url !== url) return;
       if (r.code === 3) { this.needClone = JSON.parse(r.stdout).need_clone; this.loadContext(cx); cx.notify(); return; }
@@ -839,6 +864,11 @@ export const ReviewMode = {
       if (!shared("gh.login")) exec("gh", ["api", "user", "--jq", ".login"]).then((r) => { if (r.code === 0) { setShared("gh.login", r.stdout.trim()); this.applyTrust(); } }).catch(() => null);
       this.applyTrust();
       if (this.pendingRun) { this.pendingRun = false; this.loadAi(cx, "run"); }
+      const queued = this.pendingReviewer; this.pendingReviewer = null;
+      if (queued) { // a reviewer clicked while the head moved: it starts now, or says why it cannot
+        if (headMoved(this.prSel?.headSha, this.worktree?.head)) this.note = "Could not start the review: the PR's new head was not checked out.";
+        else this.runReviewer(queued.kind, cx, null, queued.use);
+      }
       this.loadSince(cx); this.loadContext(cx); this.loadInfra(cx);
       cx.notify();
     });
@@ -1001,6 +1031,13 @@ export const ReviewMode = {
     if (mode === "run") {
       if (this.aiBusy) return;
       if (!job.req.hunks.length) { this.aiError = "No diff"; return cx.notify(); }
+      // The checkout is at another head than the PR's (a push): check the new head out first, then run; a run must never
+      // read the old commits. makeWorktree starts it again (pendingRun) when the checkout is made.
+      if (headMoved(this.prSel.headSha, this.worktree?.head)) {
+        this.pendingRun = true;
+        this.noteOnce("The PR head moved: checking it out, then starting the analysis.", cx);
+        this.makeWorktree(cx); return;
+      }
       if (!this.worktree && !this.prSel.space) { this.pendingRun = true; return cx.notify(); } // the Analysis tab says it waits (stateHints)
       // Every hunk goes along: review.py inlines what fits and lets the model read the rest (no "too large" cut).
       const all = (hs) => hs.map(({ alias, id, path, lines }) => ({ alias, id, path, lines }));
@@ -1029,9 +1066,12 @@ export const ReviewMode = {
       if (this.prSel?.url !== url || model() !== m) return;
       const status = st ? JSON.parse(st) : null;
       this.ai = text || fallback ? this.mapSaved(JSON.parse(text ?? fallback), Boolean(text)) : null;
+      this.clearHeadNote(); // a new analysis may well be for the head now shown
       this.securityNow(cx); // the findings file may have been read before the analysis: its resilience block is derived on the analysis (withResilience)
       this.aiFile = text ? job.out : fallback ? job.latest : null;
-      if (status?.busy && status.pid && !(await this.livePids([status.pid])).has(String(status.pid))) {
+      // livePids: null when that probe could not run (or no run is busy): the run is left as it is, not called ended.
+      const live = status?.busy && status.pid ? await this.livePids([status.pid]) : null;
+      if (live && !live.has(String(status.pid))) {
         this.aiError = `The run ended without a result (its process is gone). Its output is in ${runLog(job.status)}.`;
         const before = await readTextFile(job.status).catch(() => null);
         await writeTextFile(job.status, JSON.stringify({ error: this.aiError }), before).catch(() => null);
@@ -1043,6 +1083,9 @@ export const ReviewMode = {
       this.publish(); cx.notify();
     });
   },
+
+  // The shown analysis was made for the head shown now (or none is shown): the note about the previous commits goes.
+  clearHeadNote() { if (this.headNote && (!this.ai || !headMoved(this.prSel?.headSha, this.ai.head))) this.headNote = null; },
 
   // Refresh diagrams (a click, never by itself): review.py redraws only the pictures of the shown analysis for today's
   // diff, with its layers as context (one cheaper call, "Review diagrams" in the ledger), and writes them into the
@@ -1090,18 +1133,66 @@ export const ReviewMode = {
   },
 
   // The processes still running among these: one shell probe, so a stale "busy" is known without a per-pid spawn.
+  // -> the live ones, an empty set when none of them is alive, or null when the call failed (a non-zero exit, no answer,
+  // a thrown call): then nothing is known, which is not "none alive", and every caller leaves its run as it is.
   async livePids(pids) {
     const list = [...new Set((pids ?? []).filter((x) => x !== null && x !== undefined).map(String))];
     if (!list.length) return new Set();
     const r = await exec("sh", ["-c", 'for p in "$@"; do kill -0 "$p" 2>/dev/null && echo "$p"; done', "sh", ...list]).catch(() => null);
-    return new Set(String(r?.stdout ?? "").split(/\s+/).filter(Boolean));
+    if (!r || (r.code ?? 0) !== 0) return null;
+    return new Set(String(r.stdout ?? "").split(/\s+/).filter(Boolean));
+  },
+
+  // One batched probe for every reviewer run that still says running: its recorded pid, all in one livePids call, and
+  // never a second call while the last answer is under PROBE_KEEP old or another probe is on its way. Called from a
+  // frame, it only starts the call; settleStale reads the answer on the next frame. A call that fails is kept too (with
+  // no answer), so it is retried after the memo rather than on every frame.
+  staleProbe(cx) {
+    const now = Date.now(), seen = this.staleSeen, pids = [...new Set(Object.values(this.find.runs ?? {})
+      .filter((r) => r?.state === "running" && r.pid != null && r.pid !== "").map((r) => String(r.pid)))];
+    if (!pids.length || this.staleBusy) return;
+    if (seen && now - seen.at < PROBE_KEEP && pids.every((p) => seen.asked.has(p))) return;
+    this.staleBusy = true;
+    cx.spawn(async (cx) => {
+      try {
+        this.staleSeen = { at: Date.now(), asked: new Set(pids), live: await this.livePids(pids) };
+        if (this.settleStale()) { putShared("review.reviewers", this.find.runs); cx.notify(); }
+      } finally { this.staleBusy = false; }
+    });
+  },
+
+  // A run that says running while nothing runs it becomes stale on screen (pr.js runIsStale): its process is gone, or it
+  // has no pid and started over ten minutes ago with no result. It is never written back to the findings file: a run that
+  // answers late still lands. Nothing is judged for a pid the last probe did not ask about, or when that probe failed
+  // (livePids answered null). -> true when a run changed state.
+  settleStale(now = Date.now()) {
+    const seen = this.staleSeen;
+    let changed = false;
+    for (const r of Object.values(this.find.runs ?? {})) {
+      const pid = r?.pid != null ? String(r.pid) : null, known = pid !== null && Boolean(seen?.live) && seen.asked.has(pid);
+      const st = runIsStale({ run: r, alive: known ? seen.live.has(pid) : undefined, now });
+      if (!st) continue;
+      Object.assign(r, { state: "stale", busy: false, stale: st, error: STALE[st] });
+      changed = true;
+    }
+    return changed;
+  },
+
+  // The same from the panel's 10 s tick: the ten-minute rule needs no probe, so a run with no pid can turn stale while
+  // nothing else asks, and a probe that was never started gets one.
+  staleTick(cx) {
+    this.staleProbe(cx);
+    if (this.settleStale()) { putShared("review.reviewers", this.find.runs); cx.notify(); }
   },
 
   pollAi(cx, job, url, m) {
     cx.timer.after(5000, (cx) => cx.spawn(async (cx) => {
       if (this.prSel?.url !== url || !this.aiBusy) return;
       const st = JSON.parse(await readTextFile(job.status).catch(() => null) ?? "null");
-      if (st?.busy && st.pid && !(await this.livePids([st.pid])).has(String(st.pid))) {
+      // null: the probe could not run (or no pid to ask about). A run that cannot be told apart from a live one is kept
+      // as it is and polled again, never called ended on a failed call.
+      const live = st?.busy && st.pid ? await this.livePids([st.pid]) : null;
+      if (live && !live.has(String(st.pid))) {
         // The process is gone: the run ended without a result. Say so instead of showing it as running for ever.
         const why = `The run ended without a result (its process is gone). Its output is in ${runLog(job.status)}.`;
         const before = await readTextFile(job.status).catch(() => null);
@@ -1113,7 +1204,7 @@ export const ReviewMode = {
       if (st.error) this.aiError = st.error;
       else {
         const text = await readTextFile(job.out).catch(() => null);
-        if (text && model() === m) { this.ai = this.mapSaved(JSON.parse(text), true); this.aiFile = job.out; this.goStep(0, cx, false); }
+        if (text && model() === m) { this.ai = this.mapSaved(JSON.parse(text), true); this.aiFile = job.out; this.goStep(0, cx, false); this.clearHeadNote(); }
       }
       this.securityNow(cx);
       this.publish(); cx.notify();
@@ -1330,12 +1421,8 @@ export const ReviewMode = {
     if (this.prSel?.url !== url) return;
     const d = doc ? JSON.parse(doc) : {};
     this.find = { ...this.find, list: withThreats(d.findings ?? [], d.security), runs: runsOf(d.runs), status: d.status ?? {}, reports: parseReports(rep), security: d.security ?? null, resilience: d.resilience ?? null, loaded: url };
-    const running = Object.values(this.find.runs).filter((r) => r.busy && r.pid);
-    const live = await this.livePids(running.map((r) => r.pid));
-    for (const r of Object.values(this.find.runs)) {
-      if (r.busy && r.pid && !live.has(String(r.pid))) { r.busy = false; r.state = "failed"; r.error = `Stopped without a result (its process is gone). Its output is in ${findDir()}/${hash(url)}.${Object.keys(this.find.runs).find((k) => this.find.runs[k] === r)}.log`; }
-      else if (r.busy && Date.now() - Date.parse(r.started) > 30 * 60000) { r.busy = false; r.state = "failed"; r.error = "Stopped without a result"; }
-    }
+    this.staleProbe(cx); // one batched probe for the runs that still say running; settleStale shows the ones that are gone
+    this.settleStale();
     putShared("review.reviewers", this.find.runs);
     this.securityNow(cx);
     cx.notify();
@@ -1374,6 +1461,13 @@ export const ReviewMode = {
     const pr = this.prSel, w = this.worktree;
     if (!reviewersNow().some(([k]) => k === kind) || !pr?.url) return;
     if (!w || w.local) { this.note = !w ? "Could not run: the PR head is not checked out yet" : "Could not run: reviewers need a PR (not a branch diff)"; return cx.notify(); }
+    // The checkout is at another head than the PR's (a push): check the new head out first, then start. A run must never
+    // read the old head; makeWorktree starts this reviewer again when the checkout is at the wanted head.
+    if (headMoved(pr.headSha, w.head)) {
+      this.pendingReviewer = { kind, use };
+      this.noteOnce("The PR head moved: checking it out, then starting the review.", cx);
+      this.makeWorktree(cx); return;
+    }
     // Codex on someone else's PR in Restricted Mode: asked once per PR (the note says what the run may do), the next click runs it.
     if (kind === "codex" && !this.trustedPr(pr) && this.codexAsked !== pr.url) { this.codexAsked = pr.url; this.note = TH.CODEX_ASK; return cx.notify(); }
     const req = { kind, url: pr.url, number: pr.number, context: this.ctxReq(), model: use ?? model(), codexModel: shared("review.codexModel") || null, worktree: w.path, base: pr.base ?? "main",
@@ -3522,8 +3616,9 @@ export const ReviewMode = {
   // A part of the verdict (the Overview's line, the bar's excerpt): the security and the resilience part carry their
   // page's sign in place of the bare ⛨ or ↯, and the security part its severity's color.
   verdictSign(t, p, text) {
-    const b = SIGN_PAGE[p.key] ? this.pageBadges()[SIGN_PAGE[p.key]] : null;
-    return b ? h_flex().gap(4).items_center().child(signEl(div, t, b, PAGE_GLYPH[p.key])).child(div().when(p.key === "security", (e) => e.text_color(t[b.color] ?? t.ansi1)).child(String(text).replace(/^[⛨↯] /, ""))) : div().child(text);
+    // Only a key that SIGN_PAGE carries has a page's sign: a name from Object's prototype ("constructor") is not one.
+    const page = Object.prototype.hasOwnProperty.call(SIGN_PAGE, p.key) ? SIGN_PAGE[p.key] : null, b = page ? this.pageBadges()[page] : null;
+    return b ? h_flex().gap(4).items_center().child(signEl(div, t, b, PAGE_GLYPH[page])).child(div().when(p.key === "security", (e) => e.text_color(t[b.color] ?? t.ansi1)).child(String(text).replace(/^[⛨↯] /, ""))) : div().child(text);
   },
 
   // The Analysis tab's label: its layers, and "⛨ n" while security findings are unresolved (the one security signal
@@ -3584,6 +3679,8 @@ export const ReviewMode = {
           if (this.page === "overview" && !a.stale) return e;
           return e.child(div().id("rv-ai-age").tooltip(last.trim() || "The analysis shown").text_size(TYPE.small).text_color(a.stale ? t.ansi3 : t.muted).whitespace_normal()
             .child(a.stale ? `${a.text}: ${canInc ? "re-analyze, or analyze only the new changes." : "re-analyze for the current state."}` : a.text)); })
+        // A push came in while this analysis was shown: one muted line says it is from the previous commits (nothing runs by itself).
+        .when(Boolean(this.headNote), (e) => e.child(div().id("rv-head-note").text_size(TYPE.small).text_color(t.muted).whitespace_normal().child(this.headNote)))
         .when(Boolean(ai?.scope?.skimmed), (e) => e.child(div().text_size(TYPE.small).text_color(t.muted).whitespace_normal().child(scopeLine(ai.scope)))) // only when something was not read in detail
         .when(Boolean(ai?.cut.length) && !ai?.scope, (e) => e.child(div().text_size(TYPE.small).text_color(t.ansi3).whitespace_normal().child(`${ai.cut.length} hunks were too large for ${modelLabel(ai.model) ?? ai.model} and are not analyzed (an older analysis: re-analyze to read them).`)))
         .child(h_flex().flex_wrap().gap(6).items_center().text_size(TYPE.small)
@@ -3650,17 +3747,27 @@ export const ReviewMode = {
   // wide enough, else one under the other: on the left the decision (asksPane: Security, the criteria, what is not in
   // the task, the other findings), on the right the understanding (doesPane: what the PR does, new parts, repo rules,
   // related PRs). It returns its parts by name ([[name, element]]: top, main) for pageView.
-  overviewPage(t) {
-    const pr = this.prSel ?? {}, ai = this.ai, fc = this.counts(), list = this.taskNow(), verdict = this.verdictNow(), rows = this.mergeRows(), ctx = this.ctx;
-    const dot = () => div().flex_none().text_color(t.dim).child("·");
-    const go = { security: [(_e, cx) => { this.page = "blast"; cx.notify(); }, "Unresolved security causes: click for the Security page"],
+  // Where a click on each part of the Overview's verdict goes: the key verdictParts emits (pr.js VERDICT_KEYS, and the
+  // Resilience run's own part added by verdictNow) → [click handler or null, tooltip]. A key with no entry here draws
+  // with no click and no tooltip, never a failed frame; test_smoke checks that every key has one.
+  verdictGo() {
+    return { security: [(_e, cx) => { this.page = "blast"; cx.notify(); }, "Unresolved security causes: click for the Security page"],
       criteria: [(_e, cx) => { (this.askOpen ??= new Set()).add("crit"); cx.notify(); }, "How many of the task's criteria this PR meets: click to show them"],
       findings: [(_e, cx) => { this.tab = "findings"; cx.notify(); }, "Unresolved findings: click for the Findings tab"],
       checks: [(_e, cx) => this.pagePart("checks", cx), "Repo rules or CI checks that failed: click for the list"],
       verify: [(_e, cx) => { this.tab = "findings"; cx.notify(); }, "Fixes sent before the last push, not verified on the new head: click for the Findings tab"],
       resilience: [(_e, cx) => { this.tab = "steps"; this.page = "res"; cx.notify(); }, `Ways a failure spreads that block the merge: ${[...new Set((this.resNow()?.paths ?? []).filter((p) => p.blocker).map((p) => p.blocker.reason ?? p.blocker.why))].join("; ")}. Click for the Resilience page`] };
-    const part = (p) => div().id(`rv-vd-${p.key}`).tooltip(go[p.key][1]).text_color(p.tone === "security" ? t.ansi1 : t.foreground)
-      .when(Boolean(go[p.key][0]), (e) => e.cursor_pointer().hover((s) => s.underline()).on_click(go[p.key][0])).child(this.verdictSign(t, p, p.text));
+  },
+
+  overviewPage(t) {
+    const pr = this.prSel ?? {}, ai = this.ai, fc = this.counts(), list = this.taskNow(), verdict = this.verdictNow(), rows = this.mergeRows(), ctx = this.ctx;
+    const dot = () => div().flex_none().text_color(t.dim).child("·");
+    const go = this.verdictGo();
+    const part = (p) => {
+      const g = go[p.key];
+      return div().id(`rv-vd-${p.key}`).tooltip(g?.[1] ?? "").text_color(p.tone === "security" ? t.ansi1 : t.foreground)
+        .when(Boolean(g?.[0]), (e) => e.cursor_pointer().hover((s) => s.underline()).on_click(g[0])).child(this.verdictSign(t, p, p.text));
+    };
     // The stack: the base this PR builds on, and the PRs that build on this one (related.py stacked_above).
     const action = verdictAction(rows), above = ctx?.stacked_above ?? [];
     // The window's top bar says the PR's state and, once it knows the stack, "Stack: #1 → #2": this line only says
@@ -4852,10 +4959,10 @@ export const ReviewMode = {
   // The data: this.ai.resilience (op-analysis' withResilience), else the findings file's raw block.
   // An unclear blocker takes the word of its probe on the base (views.js resByProbe), here, so every count agrees.
   resNow() { const res = this.ai?.resilience ?? this.find?.resilience ?? null; return res?.paths && typeof this.probesNow === "function" ? { ...res, paths: resByProbe(res.paths, this.probesNow()) } : res; },
-  // The run in a few words, for the Overview: not run, running, failed, or its paths and blockers.
+  // The run in a few words, for the Overview: not run, running, stale, failed, or its paths and blockers.
   resLine() {
     const res = this.resNow(), r = this.find.runs?.resilience, n = (res?.paths ?? []).length, b = (res?.paths ?? []).filter((p) => p.blocker).length;
-    return res ? `${n} ${n === 1 ? "path" : "paths"}${b ? `, ${b} ${b === 1 ? "blocker" : "blockers"}` : ", all limited"}` : r?.state === "running" ? "running" : r?.state === "failed" ? "failed" : "not run";
+    return res ? `${n} ${n === 1 ? "path" : "paths"}${b ? `, ${b} ${b === 1 ? "blocker" : "blockers"}` : ", all limited"}` : r?.state === "running" ? "running" : r?.state === "stale" ? "stale, no result" : r?.state === "failed" ? "failed" : "not run";
   },
   resPage(t) {
     const res = this.resNow(), run = this.find.runs?.resilience, a = this.ai?.arch ?? null, title = (text) => div().text_size(TYPE.title).font_semibold().child(text);
@@ -5480,7 +5587,7 @@ export const ReviewMode = {
     const ran = { analysis: Boolean(this.ai), ...Object.fromEntries(Object.keys(ALL_REVIEWERS).map((k) => [k, runs[k]?.state === "done"])) };
     return [...new Set(["analysis", ...reviewersNow().map(([k]) => k), ...all.flatMap((x) => x.sources.map((y) => y.reviewer))])].map((k) => {
       const n = all.filter((x) => x.sources.some((y) => y.reviewer === k)).length;
-      return { k, n, text: runs[k]?.state === "running" ? `${name(k)}: running` : n ? `${name(k)} ${n}` : runs[k]?.state === "failed" ? `${name(k)}: failed` : ran[k] ? `${name(k)}: no findings` : `${name(k)}: not run` };
+      return { k, n, text: runs[k]?.state === "running" ? `${name(k)}: running` : n ? `${name(k)} ${n}` : runs[k]?.state === "stale" ? `${name(k)}: stale` : runs[k]?.state === "failed" ? `${name(k)}: failed` : ran[k] ? `${name(k)}: no findings` : `${name(k)}: not run` };
     }).filter((x) => x.k !== "ai" || x.n);
   },
   // The Findings tab: every finding once, one line each, in sections by state (pr.js findingStatus): the unresolved
@@ -5569,7 +5676,7 @@ export const ReviewMode = {
         // The sources are counts, not switches: a line of text (framed chips read as a second filter beside the bar's
         // "In the diff:"). What the tab can change is the order, and that looks like the Layers / By focus switch.
         .child(h_flex().flex_wrap().gap(6).items_center().text_size(TYPE.small).line_height(1.5).child(div().flex_none().text_color(t.muted).child("By source:"))
-          .children(sources.flatMap((x, k) => [k > 0 && div().flex_none().text_color(t.dim).child("·"), div().id(`rv-fsrcn-${x.k}`).tooltip(x.n ? `Findings ${name(x.k)} is a source of` : runs[x.k]?.state === "failed" ? `${name(x.k)} failed: ${runs[x.k].error ?? "no result"}` : ran[x.k] ? `${name(x.k)} ran and found nothing` : `${name(x.k)} has not run on this PR`)
+          .children(sources.flatMap((x, k) => [k > 0 && div().flex_none().text_color(t.dim).child("·"), div().id(`rv-fsrcn-${x.k}`).tooltip(x.n ? `Findings ${name(x.k)} is a source of` : runs[x.k]?.state === "failed" ? `${name(x.k)} failed: ${runs[x.k].error ?? "no result"}` : runs[x.k]?.state === "stale" ? `${name(x.k)} ended without a result: ${runs[x.k].error ?? "no result"}` : ran[x.k] ? `${name(x.k)} ran and found nothing` : `${name(x.k)} has not run on this PR`)
             .flex_none().text_color(x.n ? t.foreground : t.muted).child(x.text)].filter(Boolean))))
         .when(efforts, (e) => e.child(h_flex().gap(8).items_center().text_size(TYPE.small).child(div().flex_none().text_color(t.muted).child("Sort by"))
           .child(h_flex().id("rv-fsort").gap(2).p(2).rounded(7).border_1().border_color(t.border).children([[false, "Severity", "The usual order: by severity, then by file and line"], [true, "Quickest fix", "The findings with the quickest fixes first; each row then says quick, moderate or heavy, as the analysis sees the fix"]].map(([k, label, tip]) =>
@@ -6027,6 +6134,7 @@ export const ReviewMode = {
     if (this.prSel) this.loadModels(cx);
     this.impactTick(cx); // the Impact section (impact-view.js): only on the Architecture page
     this.schemaTick(cx); // "Schema changes" (schema-view.js): the same
+    this.staleProbe(cx); // the reviewers' pids in one shell call, at most once every few seconds: a run that is gone reads stale
     // The diff column's width: card heights wrap to it. on_size_change reports the window in logical px; the column and
     // its rows are laid out in px scaled by the person's zoom (as in settleTop).
     if (this.winW) this.listW = this.winW / (settings().zoom || 1) - this.leftW() - SPLIT - (this.drawerSqueezes() ? 380 : 0);
@@ -6613,7 +6721,7 @@ export const ReviewMode = {
       if (fresh) this.gh = gh;
       await this.loadThreads(cx);
       if (sha && !known) this.heads.set(pr.url, { at: Date.now(), sha });
-      if (sha && sha !== this.prSel.headSha) { this.prSel = { ...this.prSel, headSha: sha }; this.refresh(cx, true); }
+      if (sha && sha !== this.prSel.headSha) this.applyHead(sha, cx); // the checkout moves too (main.js applyHead)
       if (fresh || force) cx.notify();
     });
     if (force) cx.notify();
