@@ -57,6 +57,6 @@ console.log("ok");
 // A person keeps clones in more than one folder: cloneRoot takes a list, and each folder is kept once.
 {
   const { cloneRoots } = await import("./context.js");
-  assert.deepEqual(cloneRoots({}, "default", ["~/code", "~/aircall", "~/code"]), ["~/code", "~/aircall"]);
+  assert.deepEqual(cloneRoots({}, "default", ["~/code", "~/work", "~/code"]), ["~/code", "~/work"]);
   assert.deepEqual(cloneRoots({ contexts: { a: { cloneRoot: "~/work" } } }, "a", "~/code"), ["~/work", "~/code"]);
 }
