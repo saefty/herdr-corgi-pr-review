@@ -197,9 +197,9 @@ S.files.set("/h/pr-data/prs.json", JSON.stringify({ generated: new Date().toISOS
 // ---- Setup's first line says what the list comes to
 {
   const { setupSummary } = await import("./setup-view.js");
-  const now = 1e12, row = (id, status) => ({ id, status });
+  const now = 1e12, row = (id, status, need = "required") => ({ id, status, need });
   assert.equal(setupSummary([row("git", "ok"), row("gh", "ok")], now - 120000, now), "All 2 programs were found. Checked 2 min ago.");
-  assert.equal(setupSummary([row("git", "ok"), row("codex", "optional-missing")], now, now), "Everything required was found; 1 optional program is not installed. Checked just now.");
+  assert.equal(setupSummary([row("git", "ok"), row("codex", "optional-missing", "optional")], now, now), "Everything required was found; 1 optional program is not installed. Checked just now.");
   assert.match(setupSummary([row("git", "missing"), row("gh", "logged-out"), row("x", "ok")], now + 5000, now), /^2 of 3 programs are missing or not signed in: git, gh\. .* Checked just now\.$/);
 }
 // ---- "Discard" asks once
@@ -653,5 +653,15 @@ S.files.set("/h/pr-data/prs.json", JSON.stringify({ generated: new Date().toISOS
     S.checking = false; new PrReview().init({}, quiet);
     assert.ok(made.spawn > 0 && made.timer > 0, "a live window: init starts its tasks and its timer");
   } finally { S.checking = false; S.exec = null; }
+}
+// ---- a remote on a host that is neither GitHub nor GitLab has no slug: no gh or glab call is made for it
+{
+  const origin = { "/gh": "git@github.com:o/r.git", "/gl": "https://gitlab.com/g/sub/p.git", "/other": "git@git.example.org:o/r.git" };
+  S.exec = async (cmd, args, o) => ({ code: 0, stdout: origin[o?.cwd] + "\n", stderr: "" });
+  const v = new PrReview(); v.init({}, cx); await flush();
+  assert.deepEqual(await v.slugInfo("/gh"), { slug: "o/r", host: "github", hostname: "github.com" });
+  assert.deepEqual(await v.slugInfo("/gl"), { slug: "g/sub/p", host: "gitlab", hostname: "gitlab.com" });
+  assert.equal(await v.slugInfo("/other"), null, "an unknown host is not sent to gh api graphql");
+  S.exec = null;
 }
 console.log("panel ok");

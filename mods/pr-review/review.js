@@ -12,7 +12,8 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, TextView, v_virtual_list, VirtualListScrollHandle, ScrollHandle, Textarea, TextareaState, Input, InputState, HoverCard } from "gpui-base";
 import { exec, hc, run, focused, pickFolder, theme, settings, readTextFile, writeTextFile, shared, setShared, appHome, nextCommand, watchFolder, openOverlay, closeOverlay, props, home, placement } from "herdr";
-import { spaces, agents, terminals, watch } from "./live.js"; // never straight from Herdr (live.js says why)
+import { spaces, agents, terminals, watch } from "./live.js";
+import { hostOfLink, parseLink } from "./host.js"; // never straight from Herdr (live.js says why)
 import { parseReports, findingStatus, mergeFindings, findingCounts, countLine, runsOf, fixPrompt, hash, touchReview, expireReviews, resumeFields, itemKeys, expandTabs, tokenAt } from "./pr.js";
 import * as C from "./context.js";
 import { hasTool, copyText, openUrl, loadSetup, readConfig } from "./setup-view.js";
@@ -2067,7 +2068,9 @@ export const ReviewMode = {
       let text = null;
       try {
         if (!this.head) {
-          const v = await exec("gh", ["pr", "view", url, "--json", "headRefOid"], { timeout: 30000 });
+          const v = hostOfLink(url) === "gitlab"
+            ? await exec("python3", [`${appHome()}/mods/pr-review/mrs.py`, "view", url], { timeout: 60000 })
+            : await exec("gh", ["pr", "view", url, "--json", "headRefOid"], { timeout: 30000 });
           if (v.code !== 0) throw new Error("PR head unknown");
           this.head = JSON.parse(v.stdout).headRefOid;
         }
@@ -2077,8 +2080,10 @@ export const ReviewMode = {
         const local = text === null && this.root ? await exec("git", ["cat-file", "-p", `${head}:${path}`], { cwd: this.root }).catch(() => null) : null;
         if (text !== null) {} else if (local?.code === 0) text = local.stdout;
         else {
-          const r = await exec("gh", ["api", "-H", "Accept: application/vnd.github.raw", `repos/${repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${head}`], { timeout: 60000 });
-          if (r.code !== 0) throw new Error(r.stderr.trim().slice(0, 160));
+          const r = hostOfLink(url) === "gitlab"
+            ? await exec("python3", [`${appHome()}/mods/pr-review/mrs.py`, "file", url, path], { timeout: 60000 })
+            : await exec("gh", ["api", "-H", "Accept: application/vnd.github.raw", `repos/${repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${head}`], { timeout: 60000 });
+          if (r.code !== 0) throw new Error(String(r.stderr).trim().slice(0, 160));
           text = r.stdout;
         }
       } catch (e) { if (this.prSel?.url === url) { this.full[path] = `Could not load the file: ${String(e).replace(/^Error: /, "")}`; this.rowsTouched(); } }
@@ -2733,7 +2738,9 @@ export const ReviewMode = {
   // The comments themselves: a list, false when gh failed, null when not asked (no GitHub PR, dry run). One fetch at a
   // time: an ask while one runs for this PR gets the same answer.
   ghComments() {
-    const pr = this.prSel, m = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(pr?.url ?? "");
+    const pr = this.prSel;
+    if (hostOfLink(pr?.url) === "gitlab") return this.mrComments(pr); // a merge request: mrs.py threads
+    const m = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(pr?.url ?? "");
     if (!m || this.cfg?.dryRun) return Promise.resolve(null); // dry run: no network (the demo)
     if (this.ghIn?.url === pr.url) return this.ghIn.p;
     const env = this.ctxEnv(this.ctxId()), [owner, name] = m[1].split("/");
@@ -2750,6 +2757,21 @@ export const ReviewMode = {
     this.ghIn = { url: pr.url, p };
     return p;
   },
+  // A merge request's discussions as the review shows GitHub's comments: mrs.py threads, one fetch at a time.
+  mrComments(pr) {
+    if (this.cfg?.dryRun) return Promise.resolve(null);
+    if (this.ghIn?.url === pr.url) return this.ghIn.p;
+    const p = exec("python3", [`${appHome()}/mods/pr-review/mrs.py`, "threads", pr.url], { timeout: 60000 }).catch(() => null)
+      .then((r) => {
+        if (r?.code !== 0) return false;
+        const got = JSON.parse(r.stdout);
+        return TH.withThreadState(got.comments ?? [], got.threads ?? []);
+      })
+      .finally(() => { if (this.ghIn?.p === p) this.ghIn = null; });
+    this.ghIn = { url: pr.url, p };
+    return p;
+  },
+
   // GitHub's comments as the review shows them (threads.js ghShown), memoized: the Show switch's resolved and bots.
   ghNow() {
     const deps = [this.gh, this.showResolved, this.allBots];
@@ -3520,7 +3542,10 @@ export const ReviewMode = {
       const prs = JSON.parse(await readTextFile(`${appHome()}/pr-data/prs.json`).catch(() => null) ?? "{}").prs ?? [];
       const known = prs.find((x) => x.url === p.url);
       if (known) return startReview(known);
-      const r = p.url ? await exec("gh", ["pr", "view", p.url, "--json", "number,title,author,headRefName,headRefOid,baseRefName,updatedAt,isDraft,state,url,additions,deletions,reviewDecision"], { timeout: 30000 }).catch(() => null) : null;
+      const r = !p.url ? null
+        : hostOfLink(p.url) === "gitlab"
+          ? await exec("python3", [`${appHome()}/mods/pr-review/mrs.py`, "view", p.url], { timeout: 60000 }).catch(() => null)
+          : await exec("gh", ["pr", "view", p.url, "--json", "number,title,author,headRefName,headRefOid,baseRefName,updatedAt,isDraft,state,url,additions,deletions,reviewDecision"], { timeout: 30000 }).catch(() => null);
       if (r?.code === 0) startReview(ghTarget(JSON.parse(r.stdout), { context: this.ctxId(), source: "related", cwd: this.prSel?.cwd ?? null }));
       else if (p.url) openUrl(p.url);
     });
@@ -5098,9 +5123,12 @@ export const ReviewMode = {
     const repo = this.prSel?.repo;
     if (!repo || this.repoVis?.[repo] !== undefined) return;
     this.repoVis = { ...this.repoVis, [repo]: null };
+    const gitlab = hostOfLink(this.prSel?.url) === "gitlab";
     const argv = [...this.ctxEnv(this.ctxId()), "gh", "repo", "view", repo, "--json", "visibility", "--jq", ".visibility"];
     cx.spawn(async (cx) => {
-      const r = await exec(argv[0], argv.slice(1), { timeout: 20000 }).catch(() => null);
+      const r = gitlab
+        ? await exec("python3", [`${appHome()}/mods/pr-review/mrs.py`, "visibility", `https://${parseLink(this.prSel.url).hostname}/${repo}`], { timeout: 20000 }).catch(() => null) // the URL carries a self-hosted GitLab's name
+        : await exec(argv[0], argv.slice(1), { timeout: 20000 }).catch(() => null);
       if (r?.code === 0 && r.stdout.trim()) { this.repoVis = { ...this.repoVis, [repo]: r.stdout.trim() }; cx.notify(); }
     });
   },
