@@ -1,8 +1,6 @@
 # Corgi · PR review for Herdr
 
-<h3 align="center">AI-guided pull request review for Herdr: the change as a story, risk first, with an architecture map, a security map and debugger-style sample values in the diff.</h3>
-
-<p align="center"><img src="preview.png" width="88%" alt="The review's overview of a demo PR: the verdict, what to settle before the merge and what the PR does" /></p>
+<p align="center"><img src="docs/screenshots/hero.webp" width="100%" alt="Corgi PR review: the Architecture impact map in front of the Security page of a demo pull request" /></p>
 
 <p align="center"><sub>✓&nbsp;Free,&nbsp;MIT &nbsp;·&nbsp; ✓&nbsp;Runs&nbsp;locally &nbsp;·&nbsp; ✓&nbsp;herdr-app&nbsp;0.1.16+</sub></p>
 
@@ -11,47 +9,127 @@ Part of [Corgi](https://github.com/saefty/herdr-corgi), a set of Herdr mods that
 A Herdr mod for reviewing pull requests and merge requests next to your agents. A side panel shows the focused
 branch's diff (or any PR), lets you comment on lines and send the comments to the agent that wrote the code. A
 full-window review layout adds an AI analysis that walks you through the PR by risk and layer, reviewers (code
-review, security review, resilience, optionally Codex; on Claude Code or a harness you configure) whose findings you can send to the
-agent to fix and then verify, an architecture picture, a Security and a Resilience page, CI checks, related PRs,
-and go-to-definition in the diff. You comment as on GitHub or GitLab: a comment box under the line, pending
-comments as threads, and "Finish your review" posts one GitHub review, or on GitLab one discussion per comment plus
-a summary note, or sends it to the agent session.
+review, security review, resilience, optionally Codex; on Claude Code or a harness you configure) whose findings you
+can send to the agent to fix and then verify, an architecture picture, a Security and a Resilience page, CI checks,
+related PRs, and go-to-definition in the diff. You comment as on GitHub or GitLab: a comment box under the line,
+pending comments as threads, and "Finish your review" posts one GitHub review, or on GitLab one discussion per
+comment plus a summary note, or sends it to the agent session.
 
-![Open a PR from the panel, read the overview, the layers and the architecture impact, comment under a line in the diff, then Finish your review](docs/screenshots/walkthrough.gif)
+![The panel on the right of a Herdr window: PR #7 of the demo repo with its files, a finding count per file and a pending comment under a line](docs/screenshots/panel.webp)
 
-| | |
-|---|---|
-| ![Overview: the verdict, what to settle before the merge, the acceptance criteria and what the PR does](docs/screenshots/overview.png) | ![Analysis: the AI's walkthrough by layer, with a picture per layer](docs/screenshots/layers.png) |
-| ![Architecture impact: every connection on its own lane, numbered, with a legend](docs/screenshots/architecture-impact.png) | ![Impact: the changed functions and who calls them outside the diff](docs/screenshots/impact.png) |
-| ![Infrastructure changes: resources added, changed, removed or possibly replaced, with what they refer to](docs/screenshots/infrastructure-changes.png) | ![Schema changes: the tables a migration touches, column by column](docs/screenshots/schema-changes.png) |
-| ![Security: the trust boundaries the PR crosses, each with who calls, what is checked and when the check holds](docs/screenshots/security.png) | ![Security: the boundary map with trust zones, a card lit and its finding below](docs/screenshots/security-boundary.png) |
-| ![Security: where sensitive data goes, and who may do what](docs/screenshots/security-data.png) | ![Resilience: how many paths block the merge, and the map a failure spreads on](docs/screenshots/resilience.png) |
-| ![Resilience: one path with its retries added up and the finding on it](docs/screenshots/resilience-path.png) | ![Resilience: a path that proposes a probe, a small script the review can run in a sandbox](docs/screenshots/resilience-probe.png) |
-| ![Resilience: the fault tree of a dependency that is slow](docs/screenshots/resilience-fault-tree.png) | ![Resilience: timeouts, retries and pauses on one axis](docs/screenshots/resilience-timing.png) |
-| ![Findings from the reviewers, one per cause, with Fix and Discuss](docs/screenshots/findings.png) | ![The diff with example values inline, an AI suggestion and a finding](docs/screenshots/diff-inline-values.png) |
-| ![Go to definition in the diff through a language server](docs/screenshots/go-to-definition.png) | ![Commenting: the comment box under a line, a pending comment and Finish your review](docs/screenshots/commenting.png) |
-| ![Open in your editor: the link in a file's head after its click](docs/screenshots/open-in-editor.png) | ![Explore a topic in a repo, without a PR](docs/screenshots/explore.png) |
-| ![Explore's answer as a walkthrough of the existing code](docs/screenshots/explore-result.png) | ![Fix with agent: the preview before anything is sent](docs/screenshots/fix-preview.png) |
-| ![One selection for findings and comments: three ticked, Fix selected (3)](docs/screenshots/findings-select.png) | ![Run review: the reviewers with their last run, what a new run costs and what each may do](docs/screenshots/run-review.png) |
-| ![The panel's PR sources with triage and the reviews in progress](docs/screenshots/panel-pr-sources.png) | ![The panel's This space list: the PR of the branch the focused pane is on](docs/screenshots/panel-this-space.png) |
-| ![The panel with a PR open: its files and the diff next to your agents](docs/screenshots/panel-pr.png) | ![Setup: which programs are there and how to install the rest](docs/screenshots/panel-setup.png) |
+Every picture on this page is the real app in a test window with an invented project (`acme/bookshelf`, PR #7) and
+invented review data.
 
-The screenshots show a small public demo repository made for them ([saefty/corgi-demo](https://github.com/saefty/corgi-demo), PR #2), not a real project.
-That PR has no Terraform and no migration, so "Infrastructure changes" and "Schema changes" are shown with the
-fixtures in `demo/fixtures/infra` and `demo/fixtures/schema` added to its diff.
+## The tour
 
-## Highlights
+### Overview and verdict
 
-**The changeset, visualized.** The PR is grouped into layers by intent (data model, API, UI, tests) and ordered by
-risk or by reading order. Each layer says why it matters, which files it touches and what to check, with one or more
-small diagrams of its flow, sequence or state machine. A state machine is drawn top to bottom, either as an entity's
-lifecycle or as a Step Functions workflow.
+**Can this PR be merged, and what stands in the way?** The Overview answers before you open a file.
 
-![Layers: the change grouped by intent, with a picture per layer](docs/screenshots/layers.png)
+![Overview: the verdict "Request changes", what to settle before the merge, and what the PR does](docs/screenshots/overview.webp)
 
-**Architecture impact.** A map of the components the PR adds, changes or removes and how they connect, with a
-Before / After toggle. Calls point left to right. Each connection gets its own lane and a numbered label. A call that
-would skip a column becomes a short chip that names the target. Click a card to dim everything it doesn't touch.
+- The verdict on top names its reasons: security causes, criteria met, failed checks and resilience blockers.
+- "Before merge" lists the blockers, most severe first, each with its place in the code; the rest folds into one line.
+- "What the PR does" sums up the changes, what happens at run time, the attack surface, the repo rules and related PRs.
+
+### Layers
+
+**Where do I start reading?** The PR is grouped into layers by intent (data model, API, UI, tests) and ordered by
+risk or by reading order.
+
+![Layers: the layer "Sending reminders" with its check questions, a sequence diagram and its hunks with sample values](docs/screenshots/layers.webp)
+
+- Each layer says why it matters, which files it touches and what to check, with one or more small diagrams of its
+  flow, sequence or state machine.
+- A state machine is drawn top to bottom, either as an entity's lifecycle or as a Step Functions workflow.
+- Files tick off as viewed per layer; Prev and Next walk through them.
+
+### Architecture map
+
+**Which parts of the system does this touch?** A map of the components the PR adds, changes or removes and how they
+connect, with a Before / After toggle.
+
+![Architecture impact: components as cards with Added, Changed and Unchanged, numbered connections, and Impact below](docs/screenshots/architecture.webp)
+
+- Calls point left to right, each connection on its own lane with a numbered label; click a card to dim everything
+  it doesn't touch.
+- Elements that only the PR description or ticket mentions, and that the diff doesn't contain, show as dashed "spec".
+- Below the map, Impact, Infrastructure changes and Schema changes are read without a model (see [More on each part](#more-on-each-part)).
+
+### Security
+
+**Does this PR open a way in, or send data somewhere it shouldn't?** A map of the trust boundaries the PR touches:
+the zones from public to data, the calls that cross from one zone into another, numbered as in the table of
+crossings, and the findings at the crossing they belong to.
+
+![Security: the trust boundary crossings with who calls, what is checked and when the check holds, and the zone map below](docs/screenshots/security.webp)
+
+- Each crossing says who calls, what is checked and when that check holds.
+- "Where sensitive data goes" follows credentials, secrets and personal data to where they end, such as a log or a queue.
+- "Who may do what" is a table of principals and resources with what the PR adds, widens, narrows or removes.
+
+### Resilience
+
+**What happens when something it depends on fails?** The paths on which the change can fail under load or when a
+dependency fails, blockers first; an opened path is lit on the map.
+
+![Resilience: two of three paths block the merge; the first path is lit on the map, with the dependencies' cases and the probe it proposes](docs/screenshots/resilience.webp)
+
+- "When a dependency fails" has a row per dependency with its cases (slow, overloaded, down, a wrong answer, back
+  again) and whether the code handles each; a case with a path opens a fault tree.
+- "Timing" shows whether the timeouts, retries and pauses of the layers fit together.
+- A path can propose a probe: a small script the review runs in a sandbox, only on your click.
+
+### Diff with sample values and changed words
+
+**What does this code actually do with real input?** Next to the changed lines you see example inputs and results:
+what a function gets, what it returns, which branch runs. You read the behavior instead of guessing it.
+
+![The diff of src/loans/reminders.ts with example values next to the lines, two findings under line 15 and a security finding in email.ts](docs/screenshots/diff.webp)
+
+- Findings and comments sit under the line they are about; hover a name or ⌘-click it to read its definition.
+- In a pair of a removed and an added line, the words that differ get a stronger tint, in the review and in the panel.
+  (The demo PR only adds lines, so the picture shows none.)
+- Each file head has Viewed, Whole file and a link that opens the file in your editor.
+
+### Reviewers and fixes
+
+**Can an agent fix this for me, safely?** Run a Claude code review, a security review, a resilience review or Codex.
+Findings land on their lines, one per defect whoever found it, and Fix hands one to an agent.
+
+![Fix with agent: the preview names who fixes it, what the agent may do and the exact text it gets](docs/screenshots/fix-preview.webp)
+
+- Nothing is typed into an agent's session without a preview of the exact, editable text.
+- A sub-agent works in its own worktree on a fix branch and cannot push; the PR's agent cherry-picks, tests and pushes.
+- A sent finding stays unresolved as "Fix sent" until Verify checks the new commit: only that makes it "Fixed".
+
+### Failed CI log
+
+**Why is the build red?** A failed check opens its failed job's step names and the end of its log right under its
+row, without leaving the review.
+
+![Overview: the failed check "test" opened, with its failed step and the end of its log](docs/screenshots/ci-log.webp)
+
+- The log is read once per run with `gh run view --log-failed` (at most 160 lines and 32 KiB) and kept in `pr-data/cache`.
+- `Copy log`, `Open on GitHub ↗` and `Send to agent…`, which sends the log with a short task through the usual preview.
+- A GitLab pipeline only opens on GitLab.
+
+### Comments and finishing the review
+
+**How do my comments get to the author?** You comment as on GitHub: a comment box under the line, pending comments as
+threads, and one "Finish your review" for all of them.
+
+![Finish your review: Send to GitHub or the agent session, the verdict and every pending comment that would go out](docs/screenshots/finish-review.webp)
+
+- Click a line number (shift-click for a range) or press `c` for a comment box under the line.
+- Finish your review posts one GitHub review (Comment, Approve or Request changes), on GitLab one discussion per
+  comment plus a summary note, or sends it all to the agent session.
+- Only what is ticked goes out; AI suggestions, findings and notes never do unless you add them as comments.
+
+## More on each part
+
+**Architecture impact.** Calls point left to right. Each connection gets its own lane and a numbered label. A call
+that would skip a column becomes a short chip that names the target. Click a card to dim everything it doesn't touch.
 Elements that only the PR description or ticket mentions, and that the diff doesn't contain, show as dashed "spec".
 ↻ Refresh diagrams redraws the pictures for today's diff without re-running the whole analysis.
 
@@ -62,8 +140,6 @@ With more than 12 changed symbols, 12 callers or 15 calls there is no picture wi
 row with its callers by file, a changed signature whose callers did not change first, and a file you point at or
 click shows every changed symbol it calls.
 
-![Impact: two changed functions, their tests and no caller outside the diff](docs/screenshots/impact.png)
-
 When the PR changes Terraform, CloudFormation or SAM files, **Infrastructure changes** shows the resources it adds,
 changes, removes or may replace as cards with their changed arguments and the references between them, and lists
 the changed variables and outputs. It is read from the diff and the files at the PR head, without a model and
@@ -72,8 +148,6 @@ file larger than 2 MB is named as not read. With more than 12 changed resources 
 between the cards: they stand by file, what stands out first, and a card you point at or click shows what it refers
 to and what refers to it.
 
-![Infrastructure changes: a SAM template and a Terraform stack, with a removed queue that is still referenced](docs/screenshots/infrastructure-changes.png)
-
 When the PR changes a database schema, **Schema changes** shows the tables before and after as cards with their
 changed columns, keys and relations, and lists what may be risky for data that is in use, such as a dropped column,
 `NOT NULL` without a default or an index built without `CONCURRENTLY`. It is read from the SQL migrations, Alembic
@@ -81,23 +155,43 @@ revisions and Prisma schema in the diff, without a model and without asking a da
 migrations, Liquibase changelogs in XML or YAML and JPA entities are not read yet; the section names them when it
 shows.
 
-![Schema changes: five tables with added, changed, renamed and removed columns and what may be risky](docs/screenshots/schema-changes.png)
-
 A card of these three pictures leads to its place in the diff, and with a local checkout and an editor it also
 carries the short link "VS ↗" or "IJ ↗" (see Open in your editor).
-
-![Architecture impact: components as cards with New, Changed and Unchanged, numbered connections and a legend](docs/screenshots/architecture-impact.png)
-
-**Sample values in the diff, like a debugger.** Next to the changed lines you see example inputs and results:
-what a function gets, what it returns, which branch runs. You read the behavior instead of guessing it.
-
-![The diff with sample values next to the changed lines, an AI suggestion and a finding](docs/screenshots/diff-inline-values.png)
 
 **Ask the diagram, and look inside a card.** Ask about the architecture, a card, a layer or the lines you selected:
 the answer lights up the cards and connections it is about, links its file:line evidence, and stays in a short thread
 per PR in a drawer at the right edge. Pin an answer and it stays on the picture as a private note. Show details opens
 a card or a layer from the inside: its functions and how data flows through them, with sample values, and a
 breadcrumb to go deeper or back.
+
+**Security in detail.** Under the map, **Where sensitive data goes** names each kind of sensitive data the security
+review found (a credential, a secret, personal data, what users wrote) with the crossings it takes and where it ends,
+such as a log, an error message, a queue or a third party. Picking one lights its way on the map, and a step is
+marked when the data reaches a log or an error message, crosses a public boundary with no protection stated, or is
+kept with no retention rule stated.
+
+**Who may do what** is a table of principals (a role, a function, a pipeline, an operator, anyone on the internet)
+and resources: each cell has the actions that principal may do there and what the PR does to them (added, widened,
+narrowed, removed or unchanged). A rule that denies stands as a guard in the cell it protects, a wildcard is marked,
+and a line over the table names the signs.
+
+Both sections are folded to one line until you open them, and both read what the security review already wrote: no
+model is asked again.
+
+**Resilience in detail.** **Timing** shows per call whether the timeouts, retries and pauses of the layers fit
+together: the limit a call runs inside (its own timeout, a function's timeout, a queue message's visibility) is a
+frame, and the attempts and pauses that run inside it are bars under it. Where their sum passes the frame the place
+is marked; a length the review did not state in seconds is an open dashed bar, and the sum then says "at least".
+
+**When a dependency fails** has a row per dependency with its cases (slow, overloaded, down, a wrong answer, back
+again) and whether the code handles each. A case with a path has a fault tree: what follows step by step, from
+the line in the code over the repeats to where the path ends, down to what the caller gets, what on-call sees and
+whether it can happen today.
+
+**Comments that keep going.** Sent and posted comments stay under their lines as threads. The agent answers each one
+in place, GitHub replies show up there too, and Fix hands one comment, or all selected ones, to a sub-agent that works
+in its own worktree. When done it hands its commit to the PR's agent, which cherry-picks it, runs the tests and
+pushes; Apply to PR brings it over yourself when there is no live PR agent.
 
 **Explore code you don't know.** No PR needed: pick a repo, type a topic ("How does the reminder job get scheduled
 and sent?") and get the same walkthrough as for a PR: the question, how it works, layers in reading order, the
@@ -119,59 +213,6 @@ height.
 
 A bar of your own can draw the entry instead: `{"part": "mini", "headless": true}` in a 0 px block draws nothing and
 publishes the entry as shared `review.mini`; [PROVIDERS.md](mods/pr-review/PROVIDERS.md) says how to resume it.
-
-![Explore: the repository, the topic and the model](docs/screenshots/explore.png)
-
-![Explore's answer: the question, how it works and layers in reading order, each with file:line](docs/screenshots/explore-result.png)
-
-![Explore minimized to one entry above the terminals](docs/screenshots/explore-minimized.png)
-
-**Comments that keep going.** Sent and posted comments stay under their lines as threads. The agent answers each one
-in place, GitHub replies show up there too, and Fix hands one comment, or all selected ones, to a sub-agent that works
-in its own worktree. When done it hands its commit to the PR's agent, which cherry-picks it, runs the tests and
-pushes; Apply to PR brings it over yourself when there is no live PR agent.
-
-![Fix with agent: the preview names who fixes it, what the agent may do and the exact text it gets](docs/screenshots/fix-preview.png)
-
-**Security.** A map of the trust boundaries the PR touches: the zones from public to data, the calls that cross
-from one zone into another, numbered as in the table of crossings, and the findings at the crossing they belong to.
-
-![Security: the boundary map with trust zones and the finding of the lit card](docs/screenshots/security-boundary.png)
-
-Under the map, **Where sensitive data goes** names each kind of sensitive data the security review found (a
-credential, a secret, personal data, what users wrote) with the crossings it takes and where it ends, such as a log,
-an error message, a queue or a third party. Picking one lights its way on the map, and a step is marked when the
-data reaches a log or an error message, crosses a public boundary with no protection stated, or is kept with no
-retention rule stated.
-
-**Who may do what** is a table of principals (a role, a function, a pipeline, an operator, anyone on the internet)
-and resources: each cell has the actions that principal may do there and what the PR does to them (added, widened,
-narrowed, removed or unchanged). A rule that denies stands as a guard in the cell it protects, a wildcard is marked,
-and a line over the table names the signs.
-
-Both sections are folded to one line until you open them, and both read what the security review already wrote: no
-model is asked again.
-
-![Security: a member's mail address followed into a log, and the rights the PR adds](docs/screenshots/security-data.png)
-
-**Resilience.** The paths on which the change can fail under load or when something it depends on fails, blockers
-first; an opened path is lit on the map.
-
-![Resilience: a path with the probe it proposes: what the script would show, and the button that runs it in a sandbox](docs/screenshots/resilience-probe.png)
-
-**Timing** shows per call whether the timeouts, retries and pauses of the layers fit together: the limit a call
-runs inside (its own timeout, a function's timeout, a queue message's visibility) is a frame, and the attempts and
-pauses that run inside it are bars under it. Where their sum passes the frame the place is marked; a length the
-review did not state in seconds is an open dashed bar, and the sum then says "at least".
-
-![Resilience: a batch that runs 60 s over the function timeout](docs/screenshots/resilience-timing.png)
-
-**When a dependency fails** has a row per dependency with its cases (slow, overloaded, down, a wrong answer, back
-again) and whether the code handles each. A case with a path has a fault tree: what follows step by step, from
-the line in the code over the repeats to where the path ends, down to what the caller gets, what on-call sees and
-whether it can happen today.
-
-![Resilience: the fault tree of a slow mail server](docs/screenshots/resilience-fault-tree.png)
 
 ## Use cases
 
@@ -325,7 +366,7 @@ lies in `.vscode/`, `.idea/` or `.devcontainer/`) is not opened either, and no o
 editor's shared request `file-editor.open` and its pane is focused or split in beside the focused pane. With `"dryRun": true`, or with a file `editor.dry-run` in the
 Herdr home, no editor is started: the click says what it would have run.
 
-![Open in your editor: the link in a file's head says "Opening VS Code …" after its click; the demo home makes it a dry run](docs/screenshots/open-in-editor.png)
+![Open in your editor: the link in a file's head says "Opening VS Code …" after its click; the test home makes it a dry run and says what it would have opened](docs/screenshots/open-in-editor.webp)
 
 **Drag a file onto a terminal.** A file's name in the big diff's file head and a file's row in the panel can be
 dragged onto a terminal: Herdr types the file's path in the local checkout there, quoted and without Enter. A click
