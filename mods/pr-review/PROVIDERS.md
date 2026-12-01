@@ -80,7 +80,7 @@ ask for Resume with `setShared("review.resume", { at: Date.now() })`; `setShared
 
 When the Go to mod is installed (`goto.api`), PR links there become "Review PR #n" and reviews in progress are
 findable: pr-review registers the provider `review`, writes `goto.handlers.review` and `goto.items.review`, and
-takes a handed-over PR from `pr.goto` (`{url}`). Without Go to these keys are simply unused. When pr-review's last copy
+takes a handed-over PR from `pr.goto` (`{url}`). Without Go to, nothing reads these keys. When pr-review's last copy
 closes (removed, quit), it sets both to `null`, so Go to offers no row that nobody would take.
 
 ## 4. Chat bar (optional)
@@ -93,7 +93,7 @@ setShared("chatbar.request", { action: "draft", terminal: "t7", text: "…", fro
 ```
 
 The chat mod opens that agent's bubble with `text` in the reply field (not sent). Without `chatbar.api`,
-pr-review opens the agent's terminal in a window and pastes the text there (via the clipboard), as before.
+pr-review opens the agent's terminal in a window and pastes the text there (via the clipboard).
 
 ## 5. Settings: `pr-review.config.json` (in the Herdr app home)
 
@@ -132,7 +132,7 @@ All keys optional.
   (`"opencode run"`; no shell and no quotes, so use the list for an argument with a space). `{model}` is replaced by
   the picked model; the prompt goes to the command on stdin, and the command prints its answer (one JSON object
   where the mod asks for one). Setup lists it as `harness`, finds it by its first argument, and counts it as the AI
-  program, so `claude` need not be installed when it is set. Unset: Claude Code, as before.
+  program, so `claude` need not be installed when it is set. Unset: Claude Code.
 - `harness.timeout`: seconds a harness run may take (default: the caller's own limit, 15 minutes for the analysis
   and 25 for a reviewer). A configured harness has no cost cap, so a slow CLI can be given more time.
 - `harness.modelList`: the models the pickers offer, each an id or `{"id", "price"}` with the price in USD per
@@ -163,7 +163,7 @@ Enter in the terminal it opens.
   a PR names).
 - The reviewers run a plain prompt; the `/code-review` and `/security-review` slash commands are not used, so the
   same path works on Claude Code and on a harness.
-- Language servers, for go-to-definition and hover in the diff (each one only turns that language on):
+- Language servers, for go-to-definition and hover in the diff (each one turns on only its own language):
   `typescript-language-server` + `tsc` (TypeScript, JavaScript), `pyright-langserver` (Python), `gopls` (Go),
   `rust-analyzer` (Rust), `jdtls` (Java), `terraform-ls` (Terraform), `clangd` (C, C++). They are found on PATH
   plus `/opt/homebrew/bin`, `/usr/local/bin`, `~/.cargo/bin` and `~/go/bin`; their indexes live under

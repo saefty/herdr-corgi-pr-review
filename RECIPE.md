@@ -1,6 +1,6 @@
 # Corgi · PR review
 
-AI-guided pull request review for Herdr. Instead of a wall of files, you get the change as a story: grouped into layers by intent and ordered risk first, an architecture map of which components changed and how they connect, and a security blast radius of what calls into the change. In the diff, debugger-style sample values sit next to the changed lines, so you see what flows in and out of a function without running it. Comment on lines like on GitHub and submit one review, or send the findings to the agent that wrote the code.
+AI-guided pull request review for Herdr. The review shows the change grouped into layers by intent and ordered risk first, an architecture map of which components changed and how they connect, and a security blast radius of what calls into the change. In the diff, debugger-style sample values sit next to the changed lines, so you see what flows in and out of a function without running it. Comment on lines like on GitHub and submit one review, or send the findings to the agent that wrote the code.
 
 **Hosts.** The host comes from the repository's remote or the PR's link (`host.js`, `host.py`): `github.com` is GitHub
 and goes through `gh`; a `gitlab.*` host, any `/-/merge_requests/` link, or a remote the config's `host` names is
@@ -84,7 +84,7 @@ title bar (traffic lights at 12, 16):
   "Viewed" tick, the explanation, check questions and flow cards). A layer shows ✓ once every file in it is ticked
   as viewed; nothing else ticks it.
   Files: "n of m files viewed", then the tree; a file row has its status letter, name, `⛨`, the highest unresolved
-  severity with its count in that severity's colour, "n comments", `+n −n` and a 16 px tick whose click target is
+  severity with its count in that severity's color, "n comments", `+n −n` and a 16 px tick whose click target is
   the row's right end.
 - On the right one virtual list of 22 px rows: the step header, then each hunk with old/new line numbers,
   `+` rows tinted `#2ea043`, `−` rows `#f85149`, and inline: AI notes (one muted line, a click opens the text;
@@ -110,7 +110,7 @@ title bar (traffic lights at 12, 16):
   column gets its own lane, an arrow and a numbered round badge, with a small hop where two unrelated lines cross.
   A call that would skip a column or close a cycle is a 16 px stub with a chip ("→ Target ⑭"). Hovering the chip
   highlights the target, and clicking it focuses the target. Three or more calls from one node into one group share
-  one trunk that fans out in the group's left inset. Clicking a card focuses it: its lines and neighbours stay, and
+  one trunk that fans out in the group's left inset. Clicking a card focuses it: its lines and neighbors stay, and
   the rest drops to 25 % (hover: 55 %). A second click or Esc clears the focus. An orchestrator with `states` shows
   them as a lane in its card, and each state's call leaves at its row. An "Edges" list (blast radius: "How the
   context links to the changes", larger) has "① A → B: label" rows. Hovering a badge or row highlights that line.
@@ -147,7 +147,7 @@ title bar (traffic lights at 12, 16):
 
 **Added in 0.3:** the left column is resizable (560 px by default, 340 px to 65% of the window). The header has two
 rows: the title and the actions (Fix selected, Run review, Finish your review), then risk, effort, checks, the model
-dropdown, Values, help and a ⋯ menu. Comments are compact cards (a stripe in the source's colour, one header row, the
+dropdown, Values, help and a ⋯ menu. Comments are compact cards (a stripe in the source's color, one header row, the
 text, replies, Reply). The Architecture page has an Ask button, Fit, and a canvas that scrolls sideways by itself.
 The Ask drawer sits at the right edge (380 px, foldable to a 28 px strip). A Comments tab sits next to Findings.
 Explore shows Overview, Layers, Architecture and Files for a topic, without a diff.
@@ -170,7 +170,7 @@ Explore shows Overview, Layers, Architecture and Files for a topic, without a di
 - In a removed/added line pair the changed words get a stronger tint (pr.js linePairs, wordDiff; syntax.js renderMarked).
 - In the review layout, a click on a line number (or `c` on the selected line) opens the composer there;
   shift-click extends it to a range. One composer at a time; focus goes into it; ⌘↩ adds the comment to the
-  pending review, Esc cancels. `Add single comment` posts just that comment now. Pending comments are saved per PR
+  pending review, Esc cancels. `Add single comment` posts only that comment, right away. Pending comments are saved per PR
   (`pr-data/reviews.json`) and survive tab switches and restarts.
 - `Submit review` to GitHub posts one review with all pending comments in a single
   `gh api -X POST repos/{owner}/{repo}/pulls/{n}/reviews --input -` (JSON on stdin, under the PR context's env):
@@ -183,7 +183,7 @@ Explore shows Overview, Layers, Architecture and Files for a topic, without a di
   The first time, the mod writes `review-layout.json` to `layouts/review.json`; when a `review` layout that isn't
   this mod's is already there, it uses `layouts/pr-review.json` instead. It never overwrites a file.
 - The AI analysis never runs by itself: "Analyze with Sonnet" (or Opus) starts it detached; a spinner shows
-  the time and the cost cap; it can take minutes. After a push, "Only new changes" analyses just the new commits.
+  the time and the cost cap; it can take minutes. After a push, "Only new changes" analyzes only the new commits.
 - `Reviews ▾` lists Claude code review, Security review and (when installed) Codex review with their last run;
   Run starts one in the background on a checkout of the PR head; findings appear inline and under Findings. A run
   whose process ended without a result shows `stale` there, with the reason and a `Run again` button.
@@ -258,7 +258,7 @@ big PRs into cohort passes and a merge pass under one cap.
 - Every row height is stated up front, so the composer's textarea has a fixed height (it scrolls inside).
 - Diagram text heights are estimated (29 / 38 characters per line); cards clip to 2 + 3 lines with an ellipsis
   and show the whole text as a tooltip.
-- A column with more than 7 cards keeps barycentre order only (no exhaustive crossing search).
+- A column with more than 7 cards keeps barycenter order only (no exhaustive crossing search).
 - Without the Claude `/code-review` command the Claude reviewer runs as a plain prompt.
 - A frame that throws is Herdr's banner ("This view could not be re-rendered; showing the last version that worked")
   and nothing else: `herdr-app status` reports files and mods, never frames. The review writes each exception with its
