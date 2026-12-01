@@ -15,7 +15,8 @@ On the right of the window, a panel shows the diff of the focused space's
 branch against its PR base (or any PR you pick) with comments on lines that go to the agent who wrote the code.
 "Review" switches to a full-window layout: the AI's walkthrough of the PR in layers on the left, every diff line
 on the right with suggestions, reviewer findings and comments inline, and pages for the overview, the security
-blast radius, the architecture impact and fix verification.
+blast radius, the architecture impact and fix verification. In the UI, a GitLab merge request is called MR where
+GitHub's is called PR.
 
 ![The review layout's overview of a demo PR](preview.png)
 
@@ -45,6 +46,10 @@ corners and a 1 px `border`:
   "Deep review", …) with the "why" in an accent quote bar on the picked one. Merged and closed PRs are folded under
   a `▸ Merged or closed (n)` row. An empty list is one `muted` sentence that says what to do ("Open a space on a
   GitHub repo to list its PRs.").
+- `Review requested` asks GitHub (`gh search prs --review-requested=@me`) and, when Setup found `glab`, GitLab's open
+  merge requests where you are a reviewer (`mrs.py reviewer_requests`, the username from `glab api user`), merged by
+  URL into one list in `sources.json`. If one host cannot be asked, the list keeps the other's rows and one sentence
+  names the host that failed; it errors only when neither answered.
 - The file list (28 px rows, up to 200 px): folder dimmed, file name, `● n` comments in `accent`, `+/−`.
 - A Diff / File toggle and `VS Code ↗` for the open file; File shows the file in a read-only editor (markdown
   rendered).

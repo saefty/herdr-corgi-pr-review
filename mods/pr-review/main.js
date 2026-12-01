@@ -20,11 +20,11 @@ import { focused, exec, hc, run, theme, settings, readTextFile, writeTextFile, s
 import { spaces, panes, agents, terminals, feed, feedIfAsked, whenFed } from "./live.js"; // never straight from Herdr: one read and this copy is drawn on every agent's status change
 import { diffRows, buildPrompt, splitPatch, selection, nextChange, lineLabel, anchorRow, buildReview, hunksOf, hash, uiLine, reviewRequest, mapReview, triageOf, isSecurity, withThreats, knownOf } from "./pr.js";
 import { parsePrRef, ghTarget, pruneSources, codeModel, windowActive, pollDue, pollAfter, tabName, linePairs, wordDiff, headMoved } from "./pr.js";
-import { hostOfLink, parseRemote } from "./host.js";
+import { hostOfLink, parseRemote, hostWord } from "./host.js";
 import * as C from "./context.js";
 import { tabArgs } from "./threads.js"; // a new Claude tab with the PR's text: no MCP servers
 import { loadDiff, saveDiff } from "./diffcache.js";
-import { setupBanner, renderSetup, loadSetup, runSetup, openUrl, readConfig } from "./setup-view.js";
+import { setupBanner, renderSetup, loadSetup, runSetup, openUrl, readConfig, hasTool } from "./setup-view.js";
 import { chip, PRIORITY_TIP, layoutPump } from "./stack.js";
 import { panelState, bodyTab, DONE_DAYS, diffTooLarge, filesToDiff, isOpenPr, byState, listRows, riskSignal, progressText, pendingText, rowMarks, mineGroups, progressRows, removedText, withPick, openSig, panelShown, byRef, fileRisk, leftNow, wrapCode, codeCols, sliceSpans, markLabel, textW, panelButtons, panelHit, panelPress, PANEL_EDGE, spaceFolders, headBranch, spaceBranches, eachRepo, branchPrQuery, branchPrs, spaceOrder, focusedPr, spaceEmpty, worktreePrs } from "./views.js";
 import { keepLast, dragPath, miniRowPx } from "./views.js"; // every cache has a limit; a file head's path to drag; the chip's own row
@@ -180,7 +180,7 @@ export default class PrReview extends View {
     this.input.on("submit", (_e, cx) => this.addComment(cx));
     this.input.on("focus", (_e, cx) => { this.typing = true; cx.notify(); });
     this.input.on("blur", (_e, cx) => { this.typing = false; cx.notify(); });
-    this.openRefInput = InputState.new({ placeholder: "Open PR… URL or owner/repo#123 (Enter)" });
+    this.openRefInput = InputState.new({ placeholder: "Open PR or MR… URL or owner/repo#123 (Enter)" });
     this.openRefInput.on("submit", (_e, cx) => this.openRef(cx));
     this.publishGoto();
     this.srcLists = {}; this.slugs = new Map(); this.cfg = {};
@@ -720,10 +720,10 @@ export default class PrReview extends View {
           this.note = `${what} sent to ${agent.tab_name || "agent"}`;
         } else if (!guard && origin?.session && this.root) {
           // The session lives in the config folder it ran under (sessionContext), which the rules' context may not be.
-          run("tab.new", { space: this.spaceFor(ctx, origin.cwd, this.root), folder: origin.cwd, name: tabName(origin.repo, `PR #${origin.number}`), argv: [...this.ctxEnv(origin.sessionContext ?? ctx), "claude", "--resume", origin.session], task: prompt });
+          run("tab.new", { space: this.spaceFor(ctx, origin.cwd, this.root), folder: origin.cwd, name: tabName(origin.repo, `${hostWord(origin.url)} #${origin.number}`), argv: [...this.ctxEnv(origin.sessionContext ?? ctx), "claude", "--resume", origin.session], task: prompt });
           this.note = `${what}: resumed the PR's session in a new tab`;
         } else {
-          run("tab.new", { space: this.spaceFor(ctx, this.root), folder: this.root ?? location().cwd, name: tabName(origin?.repo ?? this.root, origin ? `PR #${origin.number}` : "review"), argv: tabArgs({ env: this.ctxEnv(ctx), model: walkModel(), ask: guard, trusted: false }), task: prompt });
+          run("tab.new", { space: this.spaceFor(ctx, this.root), folder: this.root ?? location().cwd, name: tabName(origin?.repo ?? this.root, origin ? `${hostWord(origin.url)} #${origin.number}` : "review"), argv: tabArgs({ env: this.ctxEnv(ctx), model: walkModel(), ask: guard, trusted: false }), task: prompt });
           this.note = `${what}: started a new Claude tab${guard ? " in manual mode (it holds someone else's GitHub comment)" : ""}`;
         }
         done(cx);
@@ -911,6 +911,11 @@ export default class PrReview extends View {
     return JSON.parse(r.stdout);
   }
   // A GitLab project's open merge requests, as the PR objects ghTarget reads (mrs.py).
+  async glabView(url) {
+    const r = await exec("python3", [`${appHome()}/mods/pr-review/mrs.py`, "view", url], { timeout: 60000 }).catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
+    if (r.code !== 0) throw new Error(String(r.stderr ?? "").trim().slice(0, 200) || "mrs.py view failed");
+    return JSON.parse(r.stdout);
+  }
   async glabMerges(slug, hostname) {
     const r = await exec("python3", [`${appHome()}/mods/pr-review/mrs.py`, "list", `https://${hostname}/${slug}`], { timeout: 60000 }).catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
     if (r.code !== 0) throw new Error(String(r.stderr ?? "").trim().slice(0, 200) || "mrs.py list failed");
@@ -918,7 +923,8 @@ export default class PrReview extends View {
   }
 
   // One source's list into this.srcLists[now]: its key in sources.json and how to fetch it; fresh from the file, else
-  // gh (repo: one gh pr list; review: one search; space: one GraphQL call per repo with all its branches).
+  // gh (repo: one gh pr list; review: one search, and mrs.py when glab is there; space: one GraphQL call per repo with
+  // all its branches).
   async loadList(now, cx, { space, stale, force, quiet = false }) {
     const shown = () => { if (!quiet) { this.loadTriage(cx); cx.notify(); } }; // quiet: the look for a default source draws nothing of its own
     const sr = this.spaceSlug, spaceC = spaceCtx(space), gh = async (args) => { const r = await exec("gh", args, { timeout: 60000 }); if (r.code !== 0) throw new Error(r.stderr.trim()); return JSON.parse(r.stdout); };
@@ -943,10 +949,27 @@ export default class PrReview extends View {
         : (await gh(["pr", "list", "-R", sr.slug, "--state", "open", "--limit", "50", "--json", GH_FIELDS])).map((p) => ghTarget(p, { repo: sr.slug, cwd: sr.root, source: now, context: this.contextOfPr(sr.slug, sr.root, spaceC) })));
     } else {
       key = "review";
-      fetch = async () => (await gh(["search", "prs", "--review-requested=@me", "--state", "open", "--limit", "50", "--json", "repository,number,title,author,updatedAt,url,isDraft"])).map((p) => {
-        const repo = p.repository?.nameWithOwner, cwd = sr && sr.slug === repo ? sr.root : null;
-        return ghTarget(p, { repo, cwd, source: now, context: this.contextOfPr(repo, cwd, null) });
-      });
+      const github = () => gh(["search", "prs", "--review-requested=@me", "--state", "open", "--limit", "50", "--json", "repository,number,title,author,updatedAt,url,isDraft"]);
+      const gitlab = async () => {
+        const r = await exec("python3", [`${appHome()}/mods/pr-review/mrs.py`, "reviewer_requests"], { timeout: 60000 }).catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
+        if (r.code !== 0) throw new Error(String(r.stderr ?? "").trim().slice(0, 200) || "mrs.py reviewer_requests failed");
+        return JSON.parse(r.stdout);
+      };
+      // GitHub's review-requested search and, when Setup found glab, GitLab's reviewer requests: one job each, merged by
+      // URL. Without glab only GitHub is asked, as before. One failed job leaves the other rows in view and names its
+      // host once (why); the list only fails when no job answered.
+      const jobs = [["GitHub", github], ...(hasTool("glab") ? [["GitLab", gitlab]] : [])];
+      fetch = async () => {
+        const asked = await Promise.all(jobs.map(async ([host, call]) => { try { return { host, list: await call() }; } catch (e) { return { host, e }; } }));
+        const failed = asked.filter((a) => !a.list);
+        if (failed.length === asked.length) throw failed[0].e;
+        if (failed.length) why = `${failed[0].host} could not be asked: ${String(failed[0].e?.message ?? failed[0].e ?? "").replace(/\s+/g, " ").trim().slice(0, 120) || "no reason given"}.`;
+        const seen = new Set();
+        return asked.flatMap((a) => a.list ?? []).filter((p) => !p?.url || (!seen.has(p.url) && seen.add(p.url))).map((p) => {
+          const repo = p.repository?.nameWithOwner ?? p.repo, cwd = sr && sr.slug === repo ? sr.root : null;
+          return ghTarget(p, { repo, cwd, source: now, context: this.contextOfPr(repo, cwd, null) });
+        });
+      };
     }
     if (!key) { this.srcLists[now] = { key: null, prs: [], why }; return shown(); } // nothing to ask GitHub about here: the list says what to do
     const before = await readTextFile(sourcesFile()).catch(() => null), doc = JSON.parse(before ?? "{}");
@@ -977,6 +1000,10 @@ export default class PrReview extends View {
   // A target with its head (gh pr view): search results and references have none; the diff cache is keyed by it.
   async resolve(target) {
     if (target.headSha) return target;
+    if (hostOfLink(target.url) === "gitlab") { // a merge request: its head and fields from its project
+      const view = await this.glabView(target.url);
+      return { ...ghTarget(view, { repo: target.repo, cwd: target.cwd, source: target.source, context: target.context }) };
+    }
     const r = await exec("gh", ["pr", "view", target.url, "--json", `${GH_FIELDS},state`], { timeout: 30000 }).catch((e) => ({ code: 1, stderr: String(e) }));
     if (r.code !== 0) throw new Error(`gh pr view: ${r.stderr.trim().slice(0, 160)}`);
     return { ...ghTarget(JSON.parse(r.stdout), { repo: target.repo, cwd: target.cwd, source: target.source, context: target.context }) };
@@ -1087,7 +1114,7 @@ export default class PrReview extends View {
   // "Open PR…": a URL or owner/repo#123, opened like a listed PR.
   openRef(cx) {
     const ref = parsePrRef(this.openRefInput.value());
-    if (!ref) { this.note = "Not a PR: paste its URL or owner/repo#123"; return cx.notify(); }
+    if (!ref) { this.note = "Not a PR or MR: paste its URL or owner/repo#123"; return cx.notify(); }
     this.openRefInput.set_value("");
     const mine = this.prs.find((p) => p.url === ref.url);
     if (mine) return this.choose(mine, cx);
@@ -1164,7 +1191,7 @@ export default class PrReview extends View {
     const open = g.here, done = g.done, rest = g.other;
     const item = (id, on, top, sub, state, tag, click, pr, tagTip = "Agent that opened this PR") => v_flex().id(id).flex_none().px(8).py(4).rounded(7).cursor_pointer().tooltip(pr ? "Select this PR to see its diff" : "Use the diff of the focused pane's branch")
       .when(on, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click(click)
-      .child(h_flex().gap(6).child(div().flex_1().min_w(0).truncate().child(top)).when(Boolean(state) && state !== "open", (e) => e.child(div().id(`${id}-st`).tooltip(`PR state: ${state}`).flex_none().text_size(TYPE.micro).text_color(t[STATE[state]] ?? t.muted).child(state)))
+      .child(h_flex().gap(6).child(div().flex_1().min_w(0).truncate().child(top)).when(Boolean(state) && state !== "open", (e) => e.child(div().id(`${id}-st`).tooltip(`${hostWord(pr?.url)} state: ${state}`).flex_none().text_size(TYPE.micro).text_color(t[STATE[state]] ?? t.muted).child(state)))
         .when(Boolean(pr && isOpenPr(pr)), (e) => { // the one way into the review; a merged or closed PR has none
           const r = started.get(pr.url);
           return e.child(r ? pill(`${id}-rv`, t, "Resume", (_e, cx) => { cx.stop_propagation(); this.toReview(r.target ?? r); }, false, "Continue this review where you left it")
@@ -1196,7 +1223,7 @@ export default class PrReview extends View {
     const empty = src === "mine" ? (this.scanning ? "Searching transcripts for PRs…" : this.prs.length ? "No recent PRs from Claude sessions in this repository." : "No PRs from Claude sessions") : !sl || sl.loading ? "Asking GitHub…"
       : src === "space" ? (above ? "Every open PR of this space's branches is in progress above." : sl.why ?? "")
       : src === "repo" && sl?.key === null ? "Open a space on a GitHub repo to list its PRs."
-      : above ? "Every open PR here is in progress above." : src === "repo" ? `No open PRs in this repo${inView}` : `No open review requests${inView}`;
+      : above ? "Every open PR here is in progress above." : src === "repo" ? `No open ${hostWord(this.spaceSlug?.host)}s in this repo${inView}` : sl?.why ?? `No open review requests${inView}`;
     return v_flex().flex_none().p(6)
         .child(h_flex().flex_none().flex_wrap().px(4).py(2).gap(6).items_center()
           .child(h_flex().flex_wrap().gap(2).p(2).rounded(7).border_1().border_color(t.border).children(SOURCES.map(([k, label]) =>
@@ -1674,7 +1701,7 @@ export default class PrReview extends View {
         .child(div().id(`pr-title-${this.uid}`).tooltip(title).flex_1().min_w(150).max_h(36).overflow_hidden().whitespace_normal().line_height(1.35).font_semibold().child(title)) // two lines, then cut
         .child(pill(`pr-reload-${this.uid}`, t, this.loading && !this.quietLoad ? "…" : "↻", (_e, cx) => { if (this.prSel) this.heads.delete(this.prSel.url); this.refresh(cx, true); }, false, "Reload this PR's diff and details", "Reload PR"))
         .children(editorLink(this, t, `hd-${this.uid}`, { root: this.checkoutRoot(), foreign: this.editorForeign() }, cx)) // the PR's checkout (a trusted PR), or the branch's repo
-        .when(Boolean(named?.url), (e) => e.child(pill("pr-web", t, "GitHub ↗", () => openUrl(named.url), false, "Open this PR on GitHub in the browser")))
+        .when(Boolean(named?.url), (e) => e.child(pill("pr-web", t, `${hostOfLink(named.url) === "gitlab" ? "GitLab" : "GitHub"} ↗`, () => openUrl(named.url), false, `Open this ${hostWord(named.url)} on ${hostOfLink(named.url) === "gitlab" ? "GitLab" : "GitHub"} in the browser`)))
         // The way into the review is the header's one filled button; Resume once this PR's review was started.
         .when(Boolean(this.pr?.url), (e) => e.child(div().id(`pr-rv-${this.uid}`).tooltip(resume ? "Continue this review where you left it" : "Open this PR in the review layout").flex_none().px(12).h(26).flex().items_center().rounded(6)
           .text_size(TYPE.small).font_semibold().bg(t.solid).text_color(t.solid_foreground).cursor_pointer().on_click(() => this.toReview(resume?.target ?? this.prSel ?? this.branchTarget())).child(resume ? "Resume" : "Review")))
@@ -1779,7 +1806,7 @@ export default class PrReview extends View {
           .child(div().id(`pr-err-${this.uid}`).whitespace_normal().text_size(TYPE.panel).text_color(t.ansi1).child(String(this.error).replace(/^Error: /, "")))
           .child(h_flex().gap(8)
             .child(pill(`pr-retry-${this.uid}`, t, "Retry", (_e, cx) => { if (this.prSel) this.heads.delete(this.prSel.url); this.refresh(cx, true); }, false, "Load this diff again"))
-            .when(Boolean(named?.url), (e) => e.child(pill(`pr-err-web-${this.uid}`, t, "Open on GitHub ↗", () => openUrl(named.url), false, "Open this PR on GitHub in the browser"))))))
+            .when(Boolean(named?.url), (e) => e.child(pill(`pr-err-web-${this.uid}`, t, `Open on ${hostOfLink(named.url) === "gitlab" ? "GitLab" : "GitHub"} ↗`, () => openUrl(named.url), false, `Open this ${hostWord(named.url)} on ${hostOfLink(named.url) === "gitlab" ? "GitLab" : "GitHub"} in the browser`))))))
         .when(tab === "diff" && !(this.error && !this.files.length), (e) => e.child(files()).child(diffBody())))
       .when(Boolean(this.note), (e) => e.child(div().flex_none().px(10).pt(6).text_size(TYPE.panel).whitespace_normal().text_color(/Could not|Not sent|Not a PR/.test(this.note ?? "") ? t.ansi1 : t.dim).child(this.note)))
       // The pending comments: a count, not a main button. For a PR it opens the review's "Finish your review" (post to
