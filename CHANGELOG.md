@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.16.0 (2026-12-01)
+
+### Features
+
+- open: a merge request link opens by URL
+- labels: say host, and MR on GitLab
+- related: a GitLab project's other open MRs, not an empty list
+- sessions: a merge request opened with glab is in Sessions too
+- panel: review requests from both hosts
+- checkout: search more than one folder for a clone, and say which
+- clone: choose and remember where a repository is cloned
+- cleanup: age out the clones this mod made
+
+### Fixes
+
+- docs: keep screenshots binary so git does not rewrite their bytes
+- review: never run on a head the checkout has not seen
+- reviewers: serialise the base fetch and keep the last one
+- review: a stuck checkout no longer blocks every retry
+- reviews: a run whose process ended says stale
+- reviews: a failed liveness probe judges nothing
+- review: a frame that throws now says what it threw
+- review: the in-PR verdict part and a prototype glyph no longer crash a frame
+- review: every copy reports its own render error
+- identity: your login on either host, so your own MR comments are yours
+- cleanup: ship the cleanup script and its tests
+- cleanup: keep a clone outside the roots or with work only it has
+
+### Other
+
+- docs(readme): restructure into a tour with framed screenshots
+- docs(readme): hero card with the architecture map in front of the security page
+- test(smoke): a GitLab merge request, drawn instead of only worded
+- docs(clone): a neutral second folder in the cloneRoot example
+- docs: plainer wording in README, RECIPE and PROVIDERS
+
 ## 0.15.0 (2026-12-01)
 
 ### Features
