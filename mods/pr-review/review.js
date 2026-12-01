@@ -176,12 +176,16 @@ const SEV = { high: "ansi1", medium: "ansi3", low: "ansi4" };
 // Where a card comes from: its stripe, and the Show switch's colours.
 const SOURCE = { mine: "accent", ai: "ansi3", agents: "ansi6", github: "ansi4", notes: "ansi5" };
 // Hover texts for the Show chips, the Comments tab's filters and its state chips.
-const SHOW_TIP = { mine: "Comments you wrote: drafts (local until you finish the review), sent to agents, or posted", ai: "Findings and AI notes under their lines", agents: "Replies from agent sessions", github: "Comments other people left on GitHub", notes: "Your pinned notes, private to you" };
+// The host a PR lives on, by name, for the texts that say where a comment goes or comes from: GitHub unless the link
+// is a merge request, so the GitHub path reads as it always did.
+const hostName = (url) => (hostOfLink(url) === "gitlab" ? "GitLab" : "GitHub");
+const onHost = (text, url) => String(text ?? "").replaceAll("GitHub or GitLab", hostName(url)).replaceAll("GitHub", hostName(url));
+const SHOW_TIP = { mine: "Comments you wrote: drafts (local until you finish the review), sent to agents, or posted", ai: "Findings and AI notes under their lines", agents: "Replies from agent sessions", github: "Comments other people left on GitHub or GitLab", notes: "Your pinned notes, private to you" };
 
 const TAB_TIP = { files: "The changed files; tick the ones you have viewed", steps: "The AI analysis: the PR's pages and the layers of this change, with explanations and pictures", findings: "Every finding once, with its sources and its state; fixes sent to an agent and their verification", comments: "All comments on this PR: yours, the agents' and GitHub's" };
 const COVER_TIP = { seen: "The diff does what this asks", partly: "The diff does only part of what this asks", absent: "Nothing in the diff does this", extra: "The diff does this, but it was not asked for" };
 const COMPOSE_TIP = { insertSuggestion: "Insert the selected lines as a GitHub suggestion block", closeComposer: "Close the composer without saving (Esc)", addDraft: "Add to your pending review; nothing is posted yet (⌘↩)", singleComment: "Post this one comment at once, or preview it first when it goes to an agent" };
-const STATE_TIP = { pending: "Pending: written by you, not sent yet", waiting: "Sent to agent: no reply yet", replied: "Agent replied, or someone answered on GitHub", fixed: "Reported fixed: the agent says it is done; nothing has checked it", declined: "Declined: the agent chose not to change it", github: "A comment from GitHub", note: "A pinned note, private to you" };
+const STATE_TIP = { pending: "Pending: written by you, not sent yet", waiting: "Sent to agent: no reply yet", replied: "Agent replied, or someone answered on GitHub", fixed: "Reported fixed: the agent says it is done; nothing has checked it", declined: "Declined: the agent chose not to change it", github: "A comment from GitHub or GitLab", note: "A pinned note, private to you" };
 const STALE_TIP = "The code here changed since this comment was written";
 const CARD_W = 720, CARD_MIN = 420, CARD_HEAD = 32, CARD_REPLY = 34, CARD_GAP = 6;
 // The "select to fix" box of a card that is one item of the list (a finding's card, a GitHub comment): it stands in
@@ -2274,7 +2278,7 @@ export const ReviewMode = {
   },
   // What a fix of these comments needs for its preview and after it was sent (fixComments, fixTogether).
   commentFix(ids) {
-    const comments = this.commentsById(ids), said = (c) => `${c.by ? `@${c.by} on GitHub · ` : ""}${c.file} ${uiLine(c)}: ${c.text}`;
+    const comments = this.commentsById(ids), said = (c) => `${c.by ? `@${c.by} on ${hostName(this.prSel?.url)} · ` : ""}${c.file} ${uiLine(c)}: ${c.text}`;
     // foreign: one of them is a GitHub comment by someone else (threads.js foreignComment): its fix never runs
     // unattended and never in the PR's own session, whatever the PR's trust (previewFix, startSubFix, mainOffered).
     return { comments, items: comments.map((c) => ({ kind: "comment", id: c.id })), labels: comments.map(said), foreign: TH.hasForeign(comments, shared("gh.login")),
@@ -2464,7 +2468,7 @@ export const ReviewMode = {
           text: e.text, status: e.status ? [{ fixed: `Reported fixed${e.commit ? ` in ${String(e.commit).slice(0, 7)}` : ""}`, wontfix: "Declined", answered: "Answered", question: "Question" }[e.status] ?? e.status, THREAD_COLOR[e.status] ?? "muted"] : null })),
         menu: [["Reply", false, (cx) => this.startReply(o.id, cx)], ...(fv?.job.terminal ? [["Go to fix", false, () => this.goFix(fv.job)]] : []),
           ...(fv?.job.target === "sub" ? [["Discard fix", true, (cx) => this.discardFix(fv.job, cx)]] : []), ...(v.status === "fixed" || v.status === "wontfix" ? [[this.openThreads.has(o.id) ? "Fold" : "Unfold", false, () => { if (this.openThreads.has(o.id)) this.openThreads.delete(o.id); else this.openThreads.add(o.id); }]] : []),
-          ["Select", false, (cx) => this.toggleSel(o.id, cx)], ...(o.url ? [["Open on GitHub", false, () => openUrl(o.url)]] : []), ["Copy position", false, () => copyText(where(o))]] };
+          ["Select", false, (cx) => this.toggleSel(o.id, cx)], ...(o.url ? [[`Open on ${hostName(this.prSel?.url)}`, false, () => openUrl(o.url)]] : []), ["Copy position", false, () => copyText(where(o))]] };
     }
     const open = this.openNotes?.has(o.id);
     return { key: `pin:${o.id}`, id: o.id, src: "notes", author: "Note · private", time: hm(o.at), sel: false, status: [o.q ? `on: ${o.q}` : "Ask answer", "muted"], text: open ? o.text : o.summary,
@@ -2556,7 +2560,7 @@ export const ReviewMode = {
   // button adds to the pending review. Posting this one comment to GitHub at once is public and cannot be taken back,
   // so it waits behind the ▾ beside the main button (composeMore) instead of sitting next to it.
   composeButtons() {
-    const now = this.routeNow() === "github" ? [["▾", 28, "toggleComposeMore"], ...(this.composeMore ? [["Post now to GitHub", 160, "singleComment"]] : [])] : [["Send to agent…", 160, "singleComment"]];
+    const now = this.routeNow() === "github" ? [["▾", 28, "toggleComposeMore"], ...(this.composeMore ? [[`Post now to ${hostName(this.prSel?.url)}`, 160, "singleComment"]] : [])] : [["Send to agent…", 160, "singleComment"]];
     const list = this.editing ? [["Suggestion", 104, "insertSuggestion"], ["Cancel", 80, "closeComposer"], ["Update comment", 140, "addDraft", true]]
       : [["Suggestion", 104, "insertSuggestion"], ["Cancel", 80, "closeComposer"], [this.comments.length ? "Add review comment" : "Start a review", 160, "addDraft", true], ...now];
     let x = GUTTER + 16; // the card's 4 px border and 12 px padding
@@ -2601,10 +2605,65 @@ export const ReviewMode = {
     const c = this.draftComment(), key = this.threadKey();
     if (!c) return cx.notify();
     const done = (cx, how) => { this.updateThreads(cx, (d) => TH.addThreads(d, key, [c], how)); this.fsel = null; this.closeComposer(cx); };
-    if (this.routeNow() === "github") { setShared("review.hintPostNow", true); return this.postSingleGh(c, cx, done); }
+    if (this.routeNow() === "github") {
+      setShared("review.hintPostNow", true);
+      return hostOfLink(this.prSel?.url) === "gitlab" ? this.postSingleMr(c, cx, done) : this.postSingleGh(c, cx, done);
+    }
     const { label } = this.sendAgent();
     this.previewSend(cx, { what: "Comment", own: c.text, prompt: buildReview({ pr: this.pr, base: this.base, comments: [c], lang: this.lang(), replies: this.repliesFile(), contract: TH.repliesContract }),
       onSent: (cx) => done(cx, { route: "agent", agent: label }) });
+  },
+
+  // A review as GitLab takes it: mrs.py posts one discussion per comment and one note for the summary and the verdict.
+  postMr(comments, event, summary, cx, done) {
+    const pr = this.prSel;
+    if (!pr?.url || this.sending) return;
+    this.sending = true; this.note = null; this.posted = null;
+    cx.spawn(async (cx) => {
+      try {
+        if (!this.head) throw new Error("MR head unknown");
+        const { payload, outside } = ghReview({ comments, event, summary, commit: this.head, lines: this.diffLines ?? new Map() });
+        if (!payload.comments.length && !payload.body && payload.event !== "APPROVE") throw new Error("Nothing to post: add a comment or a summary");
+        if (this.cfg?.dryRun) {
+          const file = `${appHome()}/pr-data/review-dry-run.json`, before = await readTextFile(file).catch(() => null);
+          await writeTextFile(file, JSON.stringify({ endpoint: `merge_requests/${pr.number}/discussions`, payload }, null, 1), before);
+          this.posted = { dry: file, outside: outside.length, items: TH.postedItems(payload) };
+          this.note = `Dry run: nothing posted, the payload is in ${file.replace(home(), "~")}`;
+          return done(cx, { route: "gitlab", dry: true });
+        }
+        const got = await this.mrPost(payload);
+        this.posted = { url: got.url, items: TH.postedItems(payload) };
+        this.note = `Review posted: ${got.url}${got.approved ? " · approved" : ""}`;
+        done(cx, { route: "gitlab", notes: got.notes });
+        this.loadGhComments(cx);
+      } catch (e) { this.note = `Not posted: ${String(e).replace(/^Error: /, "")}`; }
+      finally { this.sending = false; cx.notify(); }
+    });
+    cx.notify();
+  },
+  // A payload through mrs.py post: the payload goes in a file, a big review's comments outgrow a command line.
+  async mrPost(payload) {
+    const file = `${appHome()}/pr-data/review-post.json`, before = await readTextFile(file).catch(() => null);
+    await writeTextFile(file, JSON.stringify(payload), before);
+    const r = await exec("python3", [`${appHome()}/mods/pr-review/mrs.py`, "post", this.prSel.url, file], { timeout: 120000 });
+    if (r.code !== 0) throw new Error(String(r.stderr ?? "").trim() || "mrs.py post failed");
+    return JSON.parse(r.stdout);
+  },
+  // One line comment on a merge request now, as its own discussion.
+  postSingleMr(c, cx, done) {
+    const line = this.diffLines ?? new Map();
+    if (!inDiff(line, c)) { this.note = "Not posted: GitLab takes line comments on lines of the merge request's diff. Use Start a review: it goes into the summary note."; return cx.notify(); }
+    this.sending = true; this.note = null;
+    cx.spawn(async (cx) => {
+      try {
+        const payload = { commit_id: this.head, event: "COMMENT", body: "", comments: [{ path: c.file, line: c.end, side: c.old ? "LEFT" : "RIGHT", body: c.text.trim() }] };
+        const got = await this.mrPost(payload);
+        this.note = `Posted: ${got.url}`;
+        done(cx, { route: "gitlab", notes: got.notes });
+      } catch (e) { this.note = `Not posted: ${String(e).replace(/^Error: /, "")}`; }
+      finally { this.sending = false; cx.notify(); }
+    });
+    cx.notify();
   },
 
   // One line comment on GitHub now (POST pulls/{n}/comments), as the PR's context; dry run: the payload into a file.
@@ -2638,8 +2697,8 @@ export const ReviewMode = {
   // ---- where reviews go: GitHub (any PR there) or the PR's agent session (a PR made in a session; branch diffs)
 
   routes() {
-    const gh = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/.test(this.prSel?.url ?? "");
-    return [...(gh ? ["github"] : []), ...(this.prSel?.session || !gh ? ["agent"] : [])];
+    const direct = Boolean(this.prSel?.url && hostOfLink(this.prSel.url)); // GitHub or GitLab: the host takes the review
+    return [...(direct ? ["github"] : []), ...(this.prSel?.session || !direct ? ["agent"] : [])];
   },
   routeNow() {
     const all = this.routes();
@@ -2687,7 +2746,9 @@ export const ReviewMode = {
   // One GitHub review with these comments (pr.js ghReview), JSON on stdin, as the PR's context (its gh account).
   // Config "dryRun": true writes the payload to pr-data/review-dry-run.json instead of posting.
   postGh(comments, event, summary, cx, done) {
-    const pr = this.prSel, m = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(pr?.url ?? "");
+    const pr = this.prSel;
+    if (hostOfLink(pr?.url) === "gitlab") return this.postMr(comments, event, summary, cx, done);
+    const m = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(pr?.url ?? "");
     if (!m || this.sending) return;
     this.sending = true; this.note = null; this.posted = null;
     const env = this.ctxEnv(this.ctxId()), sh = (script, ...args) => exec(env[0] ?? "sh", [...env.slice(1), ...(env.length ? ["sh"] : []), "-c", script, ...args], { timeout: 60000 });
@@ -3009,7 +3070,7 @@ export const ReviewMode = {
     const looked = Boolean(this.ai) || Object.values(this.find.runs).some((r) => r.state === "done");
     const label = (k, l) => (k === "ai" && !this.findings().length ? (looked ? "Findings: none" : "Findings: not run") : l);
     return h_flex().flex_none().gap(6).items_center().child(div().text_size(TYPE.small).text_color(t.muted).child("In the diff:"))
-      .children(TH.SHOW_KINDS.filter(([k]) => k === "ai" || counts[k] > 0).map(([k, l]) => sw(k, show[k], label(k, k === "mine" ? "Your comments" : l), k === "ai" && !this.findings().length ? null : counts[k], `${SHOW_TIP[k]}: click to hide or show them in the diff`, () => this.toggleShow(k))))
+      .children(TH.SHOW_KINDS.filter(([k]) => k === "ai" || counts[k] > 0).map(([k, l]) => sw(k, show[k], label(k, k === "mine" ? "Your comments" : l), k === "ai" && !this.findings().length ? null : counts[k], `${onHost(SHOW_TIP[k], this.prSel?.url)}: click to hide or show them in the diff`, () => this.toggleShow(k))))
       .when(g.resolved > 0, (e) => e.child(sw("resolved", this.showResolved, "Resolved", g.resolved, "GitHub threads marked resolved: hidden by default, click to show or hide them", () => { this.showResolved = !this.showResolved; })))
       .when(g.botsHidden > 0, (e) => e.child(div().id(`${id}-bots`).tooltip(this.allBots ? "Show only each bot's comments on the commit it reviewed last" : "Bots comment again on every push: only each bot's comments on the commit it reviewed last show. Click to show them all")
         .flex_none().text_size(TYPE.small).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => { this.allBots = !this.allBots; cx.notify(); })
@@ -3070,7 +3131,7 @@ export const ReviewMode = {
                 .when(Boolean(r.stale), (e) => e.child(badge(t, "STALE", t.ansi3).id(`rv-crst-${r.id}`).tooltip(STALE_TIP)))
                 .when(Boolean(r.outdated), (e) => e.child(badge(t, "Outdated", t.muted).id(`rv-cro-${r.id}`).tooltip("GitHub marks this comment outdated: the code it was on changed since")))
                 .when(Boolean(r.resolved), (e) => e.child(badge(t, "Resolved", t.ansi2).id(`rv-crv-${r.id}`).tooltip("This thread is resolved on GitHub")))
-                .child(div().id(`rv-crs-${r.id}`).tooltip(STATE_TIP[r.state] ?? st[0]).flex_none().px(6).h(18).flex().items_center().rounded(9).border_1().border_color(t[st[1]] ?? t.muted).text_size(TYPE.small).text_color(t[st[1]] ?? t.muted).child(st[0]))), ...whole];
+                .child(div().id(`rv-crs-${r.id}`).tooltip(onHost(STATE_TIP[r.state] ?? st[0], this.prSel?.url)).flex_none().px(6).h(18).flex().items_center().rounded(9).border_1().border_color(t[st[1]] ?? t.muted).text_size(TYPE.small).text_color(t[st[1]] ?? t.muted).child(st[0]))), ...whole];
             })]);
   },
 
@@ -5626,7 +5687,7 @@ export const ReviewMode = {
       const bs = this.composeButtons();
       return div().w_full().h(ACT + 4).pl(GUTTER).pr(16).pb(6).child(h_flex().size_full().px(12).items_center().border_l(4).border_r(1).border_b(1)
         .border_color(t.muted).bg(t.surface).rounded_bl(4).rounded_br(4)
-        .children(bs.map((b, i) => div().id(`rv-cb-${b.act}`).tooltip(COMPOSE_TIP[b.act] ?? (this.composeMore ? "Hide Post now to GitHub" : "Another way to send this comment: post it to GitHub at once, outside the review")).w(b.w).h(28).flex_none().ml(i === 0 ? 0 : b.x - bs[i - 1].x - bs[i - 1].w)
+        .children(bs.map((b, i) => div().id(`rv-cb-${b.act}`).tooltip(COMPOSE_TIP[b.act] ?? onHost(this.composeMore ? "Hide Post now to GitHub" : "Another way to send this comment: post it to GitHub at once, outside the review", this.prSel?.url)).w(b.w).h(28).flex_none().ml(i === 0 ? 0 : b.x - bs[i - 1].x - bs[i - 1].w)
           .flex().items_center().justify_center().rounded(6).border_1().border_color(b.primary ? t.solid : t.border).bg(b.primary ? t.solid : t.background)
           .text_size(TYPE.small).text_color(b.primary ? t.solid_foreground : t.foreground).when(Boolean(b.primary), (e) => e.font_semibold())
           .child(this.sending && b.act !== "closeComposer" && b.act !== "insertSuggestion" ? "…" : b.label))));

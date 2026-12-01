@@ -665,3 +665,22 @@ S.files.set("/h/pr-data/prs.json", JSON.stringify({ generated: new Date().toISOS
   S.exec = null;
 }
 console.log("panel ok");
+
+// ---- a GitLab merge request takes a direct review too, and an unknown host does not
+{
+  const v = new PrReview();
+  v.prSel = { url: "https://gitlab.com/g/sub/p/-/merge_requests/7" };
+  assert.ok(v.routes().includes("github"), "a merge request posts directly, like a pull request");
+  v.prSel = { url: "https://example.com/x", session: null };
+  assert.deepEqual(v.routes(), ["agent"], "an unknown host only sends to an agent");
+}
+
+// ---- the composer names the host it posts to: GitHub as always, GitLab for a merge request
+{
+  const v = new PrReview(); v.init({}, cx); await flush();
+  v.comments = []; v.composeMore = true; v.editing = null;
+  v.prSel = { url: "https://github.com/o/r/pull/8" };
+  assert.ok(v.composeButtons().some((b) => b.label === "Post now to GitHub" || b[0] === "Post now to GitHub"), "a pull request: Post now to GitHub");
+  v.prSel = { url: "https://gitlab.com/g/p/-/merge_requests/7" };
+  assert.ok(v.composeButtons().some((b) => b.label === "Post now to GitLab" || b[0] === "Post now to GitLab"), "a merge request: Post now to GitLab");
+}

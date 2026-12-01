@@ -4,7 +4,7 @@ AI-guided pull request review for Herdr. Instead of a wall of files, you get the
 
 **Hosts.** The host comes from the repository's remote or the PR's link (`host.js`, `host.py`): `github.com` is GitHub
 and goes through `gh`; a `gitlab.*` host, any `/-/merge_requests/` link, or a remote the config's `host` names is
-GitLab and goes through `glab` (`mrs.py`). Unknown hosts are neither. Setup treats `gh` or `glab` as one group, so it
+GitLab and goes through `glab` (`mrs.py`, which also posts a review as discussions and a summary note). Unknown hosts are neither. Setup treats `gh` or `glab` as one group, so it
 blocks only when neither is usable.
 
 On the right of the window, a panel shows the diff of the focused space's

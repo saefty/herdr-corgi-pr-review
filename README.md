@@ -266,7 +266,9 @@ in but not run.
 | `xdg-open` (Linux only) | opening a link in the browser: the PR, a posted review, a commit, a related PR | built in (`open`) | `sudo apt install xdg-utils` |
 
 **Hosts.** GitHub works through `gh`; GitLab works through `glab` for the merge request list, its diff, its line
-comments and threads, the checkout of its head, its pipelines and visibility. A self-hosted GitLab is asked by the
+comments and threads, the checkout of its head, its pipelines and visibility, and posting a review: one discussion
+per comment plus a summary note, and an approval for Approve. A GitLab comment that spans several lines names its
+range in the text, because a GitLab position names one line. A self-hosted GitLab is asked by the
 name in the remote or the link; `glab auth login --hostname <name>` signs in there. Not read on GitLab yet: the list
 of other merge requests that touch the same files, mergeability beyond conflicts, and the Jira ticket of a merge
 request.
@@ -357,7 +359,7 @@ The panel docks on the right the first time Herdr sees it. The review layout app
 layout named `review`). It never overwrites a file you have.
 
 It runs programs (`git`, `gh` or `glab`, `claude`, `python3`, language servers), reaches GitHub through `gh` and
-GitLab through `glab` (it posts only when you click Submit review or Add single comment), and reads your
+GitLab through `glab` (it posts only when you click Submit review or Post now), and reads your
 Claude session transcripts (`~/.claude/projects`) to list PRs your sessions created. LLM calls only happen when you
 click (Analyze, a reviewer, Triage, Verify fixes). Its data lives in `~/.config/herdr-app/pr-data/`.
 
